@@ -1,0 +1,533 @@
+// Token Radar's page, radar-2. It renders the ranked board from data.js, sorts and filters it,
+// and opens one protocol's detail view, whose implied value and farm plan it recomputes from the
+// protocol's own record so the page and the board can be checked against each other.
+(function () {
+  'use strict';
+
+  /** The board and the live set, as main.ts wrote them from the snapshot. */
+  var DATA = window.RADAR || { rows: [], live: [], category_multiples: [], model: {}, model_version: '', as_of: '', floor_usd: 0, watchlist_size: 0, board_size: 0, early_size: 0, live_size: 0, global_multiple: 0 };
+  var MODEL = DATA.model || {};
+
+  // --- helpers ---------------------------------------------------------------
+  function $(tag, props, children) {
+    var node = document.createElement(tag);
+    if (props) {
+      for (var key in props) {
+        if (key === 'className') node.className = props[key];
+        else if (key === 'text') node.textContent = props[key];
+        else if (key === 'html') node.innerHTML = props[key];
+        else node.setAttribute(key, props[key]);
+      }
+    }
+    (children || []).forEach(function (child) {
+      if (child == null) return;
+      node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+    });
+    return node;
+  }
+  function text(value) { return String(value == null ? '—' : value); }
+  function formatUSD(value) {
+    if (value == null) return '—';
+    if (value >= 1e9) return '$' + (value / 1e9).toFixed(2) + 'B';
+    if (value >= 1e6) return '$' + (value / 1e6).toFixed(1) + 'M';
+    if (value >= 1e3) return '$' + (value / 1e3).toFixed(1) + 'K';
+    return '$' + Math.round(value);
+  }
+  function formatSignedPct(value) {
+    if (value == null) return '—';
+    return (value > 0 ? '+' : '') + value.toFixed(1) + '%';
+  }
+  function formatDate(value) {
+    if (!value) return '—';
+    var parts = value.split('-');
+    return parts[1] + '/' + parts[2] + '/' + parts[0];
+  }
+  function formatAge(days) {
+    if (days == null) return '—';
+    if (days === 0) return 'today';
+    if (days < 30) return days + 'd';
+    if (days < 365) return Math.floor(days / 30) + 'mo';
+    var y = Math.floor(days / 365);
+    var m = Math.floor((days % 365) / 30);
+    return y + 'y' + (m > 0 ? ' ' + m + 'mo' : '');
+  }
+  function formatMultiple(value) { return value.toFixed(3) + 'x'; }
+
+  // --- the model, as the dashboard explains and re-derives it ----------------
+  function impliedOf(row) {
+    var age = row.age_days == null ? (MODEL.unknown_age_days || 365) : row.age_days;
+    var maturity = (MODEL.maturity_floor || 0.6) + (Math.min(Math.max(age, 0), MODEL.maturity_days || 1095) / (MODEL.maturity_days || 1095)) * (MODEL.maturity_range || 0.4);
+    var chain = 1 + (MODEL.chain_step || 0.01) * Math.min(row.chains.length, MODEL.chain_cap || 8);
+    return Math.max(1, Math.round(row.tvl_usd * row.category_multiple * row.growth_multiplier * maturity * chain));
+  }
+  function chainOf(row) { return row.chains.length > 0 ? row.chains[0] : 'its main chain'; }
+  function capitalFor(row) {
+    if (row.tvl_usd >= 5e9) return 250;
+    if (row.tvl_usd >= 1e9) return 150;
+    if (row.tvl_usd >= 1e8) return 100;
+    return 50;
+  }
+  function holdDaysFor(row) {
+    if (row.age_days == null) return 30;
+    if (row.age_days < 180) return 60;
+    if (row.age_days < 365) return 45;
+    return 30;
+  }
+  function actionFor(row, capital, chain) {
+    var c = (row.category || '').toLowerCase();
+    var name = row.name;
+    if (c.indexOf('lend') !== -1 || c.indexOf('cdp') !== -1 || c.indexOf('collateral') !== -1) return 'Supply $' + capital + ' of USDC to ' + name + ' on ' + chain + ' and keep the position open.';
+    if (c.indexOf('dex') !== -1 || c.indexOf('yield') !== -1 || c.indexOf('leveraged farm') !== -1) return 'Provide $' + capital + ' of liquidity to ' + name + '\'s main pool on ' + chain + ' and keep the position open.';
+    if (c.indexOf('bridge') !== -1) return 'Bridge $' + capital + ' of USDC to ' + chain + ' through ' + name + ' and use the bridged funds in its app.';
+    if (c.indexOf('staking') !== -1 || c.indexOf('restak') !== -1) return 'Stake $' + capital + ' of the chain\'s staking asset through ' + name + ' and keep the receipt.';
+    if (c.indexOf('perpetual') !== -1 || c.indexOf('derivative') !== -1) return 'Deposit $' + capital + ' of USDC as margin on ' + name + ' and open one small hedge.';
+    if (c.indexOf('prediction') !== -1) return 'Fund $' + capital + ' and place one market position on ' + name + '.';
+    if (c.indexOf('curator') !== -1 || c.indexOf('allocator') !== -1) return 'Deposit $' + capital + ' into a ' + name + ' vault on ' + chain + ' and keep the shares.';
+    if (c.indexOf('stable') !== -1) return 'Mint or deposit $' + capital + ' of the stable asset through ' + name + ' on ' + chain + '.';
+    if (c.indexOf('rwa') !== -1) return 'Mint $' + capital + ' of the protocol\'s yield asset on ' + chain + ' and hold it.';
+    if (c.indexOf('insurance') !== -1) return 'Buy $' + capital + ' of cover from ' + name + ' on ' + chain + ' and keep the policy.';
+    return 'Deposit $' + capital + ' of USDC into ' + name + ' on ' + chain + ' and keep the position open.';
+  }
+  function secondActionFor(row, capital, chain) {
+    var c = (row.category || '').toLowerCase();
+    var name = row.name;
+    var half = Math.max(25, Math.round(capital / 2));
+    if (c.indexOf('lend') !== -1 || c.indexOf('cdp') !== -1 || c.indexOf('collateral') !== -1) return 'Borrow $' + half + ' against the deposit on ' + name + ', then repay it in the same week so the borrow side is used too.';
+    if (c.indexOf('dex') !== -1 || c.indexOf('yield') !== -1 || c.indexOf('leveraged farm') !== -1) return 'Swap $' + half + ' through ' + name + '\'s router on ' + chain + ' once, so the position shows swap volume as well as liquidity.';
+    if (c.indexOf('curator') !== -1 || c.indexOf('allocator') !== -1) return 'Deposit $' + half + ' into a second ' + name + ' vault on a different chain, so the activity spans two of its vaults.';
+    if (c.indexOf('perpetual') !== -1 || c.indexOf('derivative') !== -1) return 'Close the first hedge and open a second one in the opposite direction for a day, so the account shows two trades.';
+    if (c.indexOf('prediction') !== -1) return 'Settle the first position and place a second one on a different market, so the account shows two markets.';
+    if (c.indexOf('stable') !== -1) return 'Redeem $' + half + ' of the stable asset back to USDC and re-mint it, so the account shows a mint and a redeem.';
+    if (c.indexOf('rwa') !== -1) return 'Transfer the yield asset to a second wallet you control and back, so the holding is active on chain.';
+    if (c.indexOf('insurance') !== -1) return 'File one test claim on a small covered position, or stake $' + half + ' in the protocol\'s cover pool if it offers one.';
+    if (c.indexOf('staking') !== -1 || c.indexOf('restak') !== -1) return 'Restake the staking receipt once more through ' + name + ', so the account shows two staking actions.';
+    return 'Use ' + name + '\'s app a second way, such as a swap, a vote or a second deposit of $' + half + ', so the activity is not a single action.';
+  }
+  /** A protocol's farm plan: seven steps, each an action with a cost and a time. */
+  function farmSteps(row) {
+    var chain = chainOf(row);
+    var capital = capitalFor(row);
+    var hold = holdDaysFor(row);
+    var steps = [
+      { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
+      { text: actionFor(row, capital, chain), cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up' },
+      { text: secondActionFor(row, capital, chain), cost: 'about $' + Math.max(2, Math.round(capital / 25)) + ' of gas', time: '10 minutes' },
+      { text: 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
+      { text: 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot.', cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
+      { text: 'Before you withdraw, open the protocol\'s own points or rewards page and claim only from the link it publishes.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
+      { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' }
+    ];
+    return steps.map(function (step) {
+      var s = step.text + ' Cost: ' + step.cost + '. Time: ' + step.time + '.';
+      if (s.length > 600) s = s.slice(0, 596) + '...';
+      if (s.length < 20) s = s + ' Hold the position and check the protocol\'s own page.';
+      return s;
+    });
+  }
+
+  // --- state ------------------------------------------------------------------
+  function readHash() {
+    var params = new URLSearchParams(location.hash.slice(1));
+    return {
+      q: params.get('q') || '',
+      category: params.get('category') || '',
+      chain: params.get('chain') || '',
+      watchlist: params.get('watchlist') === '1',
+      tab: params.get('tab') || 'board',
+      sort: params.get('sort') || 'implied',
+      dir: params.get('dir') || 'desc',
+      selected: params.get('p') || ''
+    };
+  }
+  function writeHash(state) {
+    var params = new URLSearchParams();
+    if (state.q) params.set('q', state.q);
+    if (state.category) params.set('category', state.category);
+    if (state.chain) params.set('chain', state.chain);
+    if (state.watchlist) params.set('watchlist', '1');
+    if (state.tab !== 'board') params.set('tab', state.tab);
+    if (state.sort !== 'implied') params.set('sort', state.sort);
+    if (state.dir !== 'desc') params.set('dir', state.dir);
+    if (state.selected) params.set('p', state.selected);
+    var next = params.toString();
+    history.replaceState(null, '', next ? '#' + next : location.pathname);
+  }
+  var state = readHash();
+  var selectedRow = null;
+
+  // --- filtering and sorting ---------------------------------------------------
+  function filteredBoard() {
+    var q = state.q.trim().toLowerCase();
+    return DATA.rows.filter(function (row) {
+      if (state.watchlist && !row.is_watchlist) return false;
+      if (state.category && row.category !== state.category) return false;
+      if (state.chain && row.chains.indexOf(state.chain) === -1) return false;
+      if (q && row.name.toLowerCase().indexOf(q) === -1 && row.slug.toLowerCase().indexOf(q) === -1 && (row.category || '').toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    });
+  }
+  function sortedBoard(rows) {
+    var dir = state.dir === 'asc' ? 1 : -1;
+    var key = state.sort;
+    var sorted = rows.slice();
+    sorted.sort(function (a, b) {
+      var av = key === 'name' ? a.name.toLowerCase() : key === 'tvl' ? a.tvl_usd : key === 'change' ? (a.change_7d == null ? -Infinity : a.change_7d) : key === 'age' ? (a.age_days == null ? -Infinity : a.age_days) : key === 'rank' ? a.rank : a.implied_value_usd;
+      var bv = key === 'name' ? b.name.toLowerCase() : key === 'tvl' ? b.tvl_usd : key === 'change' ? (b.change_7d == null ? -Infinity : b.change_7d) : key === 'age' ? (b.age_days == null ? -Infinity : b.age_days) : key === 'rank' ? b.rank : b.implied_value_usd;
+      if (av < bv) return -1 * dir;
+      if (av > bv) return 1 * dir;
+      return a.rank - b.rank;
+    });
+    return sorted;
+  }
+
+  // --- rendering ----------------------------------------------------------------
+  var main = document.querySelector('main');
+  var detail = null;
+  var tbody = null;
+
+  function headerCell(label, key) {
+    var th = $('th', { scope: 'col' });
+    var btn = $('button', { type: 'button' });
+    var arrow = state.sort === key ? (state.dir === 'asc' ? ' ↑' : ' ↓') : '';
+    btn.textContent = label + arrow;
+    btn.setAttribute('aria-label', 'Sort by ' + label);
+    btn.addEventListener('click', function () {
+      if (state.sort === key) state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+      else { state.sort = key; state.dir = key === 'name' ? 'asc' : 'desc'; }
+      writeHash(state);
+      render();
+    });
+    th.appendChild(btn);
+    return th;
+  }
+
+  function badge(row) {
+    if (row.is_watchlist) return $('span', { className: 'badge watch', text: 'Watchlist' });
+    return $('span', { className: 'badge early', text: 'Early' });
+  }
+
+  function renderBoardTable(rows) {
+    var table = $('table', { 'aria-label': 'Pre-token protocols ranked by implied value' });
+    var thead = $('thead');
+    var headRow = $('tr');
+    headRow.appendChild(headerCell('Rank', 'rank'));
+    headRow.appendChild(headerCell('Protocol', 'name'));
+    headRow.appendChild(headerCell('TVL', 'tvl'));
+    headRow.appendChild(headerCell('7d', 'change'));
+    headRow.appendChild(headerCell('Age', 'age'));
+    headRow.appendChild(headerCell('Implied value', 'implied'));
+    headRow.appendChild($('th', { scope: 'col', text: 'Status' }));
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    tbody = $('tbody');
+    var max = DATA.rows.length > 0 ? DATA.rows[0].implied_value_usd : 1;
+    rows.forEach(function (row) {
+      var tr = $('tr', { 'data-slug': row.slug, tabindex: '0' });
+      if (selectedRow && selectedRow.slug === row.slug) tr.setAttribute('data-selected', 'true');
+      if (row.rank === 1) tr.className = 'top1';
+      tr.appendChild($('td', { className: 'num', text: '#' + row.rank }));
+      var nameCell = $('td');
+      var nameWrap = $('div', { className: 'name' });
+      nameWrap.appendChild($('b', { text: row.name }));
+      nameWrap.appendChild($('span', { className: 'sub', text: [row.category || 'Other', row.chains.slice(0, 3).join(', ')].join(' · ') }));
+      nameCell.appendChild(nameWrap);
+      tr.appendChild(nameCell);
+      tr.appendChild($('td', { className: 'num', text: formatUSD(row.tvl_usd) }));
+      var change = $('td', { className: 'num ' + (row.change_7d == null ? '' : row.change_7d >= 0 ? 'pos' : 'neg'), text: formatSignedPct(row.change_7d) });
+      tr.appendChild(change);
+      tr.appendChild($('td', { className: 'num', text: formatAge(row.age_days) }));
+      var impliedCell = $('td');
+      var impliedWrap = $('div', { className: 'implied' });
+      var bar = $('div', { className: 'bar' });
+      bar.appendChild($('i', { style: 'width:' + Math.max(2, Math.round(row.implied_value_usd / max * 100)) + '%' }));
+      impliedWrap.appendChild(bar);
+      impliedWrap.appendChild($('span', { className: 'num', text: formatUSD(row.implied_value_usd) }));
+      impliedCell.appendChild(impliedWrap);
+      tr.appendChild(impliedCell);
+      var status = $('td');
+      status.appendChild(badge(row));
+      tr.appendChild(status);
+      tr.addEventListener('click', function () { openDetail(row.slug); });
+      tr.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(row.slug); }
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    return table;
+  }
+
+  function renderLiveTable() {
+    var table = $('table', { 'aria-label': 'Live-token protocols by market cap' });
+    var thead = $('thead');
+    var headRow = $('tr');
+    ['Protocol', 'TVL', 'Market cap', 'Market multiple', '7d'].forEach(function (label) {
+      headRow.appendChild($('th', { scope: 'col', text: label }));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    var body = $('tbody');
+    DATA.live.forEach(function (row) {
+      var tr = $('tr');
+      var nameCell = $('td');
+      var nameWrap = $('div', { className: 'name' });
+      nameWrap.appendChild($('b', { text: row.name }));
+      nameWrap.appendChild($('span', { className: 'sub', text: [row.category || 'Other', row.chains.slice(0, 3).join(', ')].join(' · ') }));
+      nameCell.appendChild(nameWrap);
+      tr.appendChild(nameCell);
+      tr.appendChild($('td', { className: 'num', text: formatUSD(row.tvl_usd) }));
+      tr.appendChild($('td', { className: 'num', text: formatUSD(row.mcap_usd) }));
+      var multiple = row.tvl_usd > 0 && row.mcap_usd != null ? (row.mcap_usd / row.tvl_usd).toFixed(2) + 'x' : '—';
+      tr.appendChild($('td', { className: 'num', text: multiple }));
+      tr.appendChild($('td', { className: 'num ' + (row.change_7d == null ? '' : row.change_7d >= 0 ? 'pos' : 'neg'), text: formatSignedPct(row.change_7d) }));
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    return table;
+  }
+
+  function renderModelPanel() {
+    var panel = $('section', { className: 'panel model', 'aria-labelledby': 'model-title' });
+    panel.appendChild($('h2', { id: 'model-title', text: 'How the value is derived' }));
+    panel.appendChild($('p', { text: 'The implied value is not a guess at a price. It is the protocol\u2019s TVL priced at the market\u2019s own multiple for its category, then adjusted for growth, maturity and chain breadth. The multiples below are computed from this snapshot\u2019s live-token protocols at run time: each category\u2019s median market-cap / TVL ratio, winsorized at ' + (MODEL.winsor_cap || 3) + 'x, shrunk toward the global median with a prior of ' + (MODEL.category_prior || 8) + ', clamped to [' + (MODEL.multiple_floor || 0.05) + ', ' + (MODEL.multiple_cap || 1) + ']. A category with no live protocol takes the global median.' }));
+    var formula = $('p', { className: 'formula' });
+    formula.textContent = 'implied = TVL x category multiple x (1 + clamp(change_7d, ' + (MODEL.growth_floor || -50) + ', ' + (MODEL.growth_cap || 100) + ') / 100 x ' + (MODEL.growth_weight || 0.5) + ') x (' + (MODEL.maturity_floor || 0.6) + ' + min(age, ' + (MODEL.maturity_days || 1095) + ') / ' + (MODEL.maturity_days || 1095) + ' x ' + (MODEL.maturity_range || 0.4) + ') x (1 + ' + (MODEL.chain_step || 0.01) + ' x min(chains, ' + (MODEL.chain_cap || 8) + '))';
+    panel.appendChild(formula);
+    var wrap = $('div', { className: 'table-wrap' });
+    var table = $('table', { 'aria-label': 'Category multiples derived from the snapshot' });
+    var thead = $('thead');
+    var headRow = $('tr');
+    ['Category', 'Live protocols', 'Median mcap / TVL', 'Multiple used'].forEach(function (label) {
+      headRow.appendChild($('th', { scope: 'col', text: label }));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    var body = $('tbody');
+    (DATA.category_multiples || []).slice(0, 12).forEach(function (cat) {
+      var tr = $('tr');
+      tr.appendChild($('td', { text: cat.category }));
+      tr.appendChild($('td', { className: 'num', text: String(cat.live_count) }));
+      tr.appendChild($('td', { className: 'num', text: cat.median_ratio == null ? '—' : formatMultiple(cat.median_ratio) }));
+      tr.appendChild($('td', { className: 'num', text: formatMultiple(cat.multiple) }));
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    wrap.appendChild(table);
+    panel.appendChild(wrap);
+    panel.appendChild($('p', { text: 'Global median multiple: ' + formatMultiple(DATA.global_multiple || 0) + '. The live-token protocols that set these multiples are listed on the Live token tab, with their own market multiples beside them.' }));
+    return panel;
+  }
+
+  function render() {
+    main.innerHTML = '';
+    var shell = $('div', { className: 'shell' });
+    var top = $('header', { className: 'top' });
+    var brand = $('div', { className: 'brand' });
+    brand.appendChild($('span', { className: 'mark', 'aria-hidden': 'true' }));
+    brand.appendChild($('span', { className: 'brand-name', text: 'Token Radar' }));
+    top.appendChild(brand);
+    var meta = $('div', { className: 'top-meta' });
+    meta.appendChild($('span', { text: 'Snapshot ' + DATA.as_of }));
+    meta.appendChild($('span', { text: 'Model ' + DATA.model_version }));
+    meta.appendChild($('span', { text: DATA.board_size + ' ranked' }));
+    top.appendChild(meta);
+    shell.appendChild(top);
+
+    var lede = $('div', { className: 'lede' });
+    var intro = $('div');
+    intro.appendChild($('h1', { text: 'Which pre-token protocols are worth farming?' }));
+    intro.appendChild($('p', { text: 'Every protocol in this snapshot that has no token and is not a wrapped, staked or bridged product, ranked by the implied value its TVL would carry at the market\u2019s own multiple for its category. ' + DATA.watchlist_size + ' protocols are on the watchlist; ' + DATA.early_size + ' more qualify early. Live-token protocols are set aside on their own tab, priced by the market, not by the model.' }));
+    lede.appendChild(intro);
+    var facts = $('div', { className: 'facts' });
+    [['Watchlist covered', DATA.watchlist_size + ' of ' + DATA.watchlist_size], ['Ranked protocols', String(DATA.board_size)], ['Early finds', String(DATA.early_size)], ['Live-token set', String(DATA.live_size)]].forEach(function (fact) {
+      var row = $('div', { className: 'fact' });
+      row.appendChild($('span', { text: fact[0] }));
+      row.appendChild($('b', { text: fact[1] }));
+      facts.appendChild(row);
+    });
+    lede.appendChild(facts);
+    shell.appendChild(lede);
+
+    var controls = $('div', { className: 'controls' });
+    var searchField = $('div', { className: 'field' });
+    searchField.appendChild($('label', { for: 'q', text: 'Search' }));
+    var search = $('input', { id: 'q', type: 'search', placeholder: 'Name, slug or category', value: state.q });
+    search.addEventListener('input', function () { state.q = search.value; writeHash(state); render(); });
+    searchField.appendChild(search);
+    controls.appendChild(searchField);
+
+    var categories = [];
+    DATA.rows.forEach(function (row) { if (row.category && categories.indexOf(row.category) === -1) categories.push(row.category); });
+    categories.sort();
+    var catField = $('div', { className: 'field' });
+    catField.appendChild($('label', { for: 'category', text: 'Category' }));
+    var catSelect = $('select', { id: 'category' });
+    catSelect.appendChild($('option', { value: '', text: 'All categories' }));
+    categories.forEach(function (cat) {
+      var opt = $('option', { value: cat, text: cat });
+      if (state.category === cat) opt.selected = true;
+      catSelect.appendChild(opt);
+    });
+    catSelect.addEventListener('change', function () { state.category = catSelect.value; writeHash(state); render(); });
+    catField.appendChild(catSelect);
+    controls.appendChild(catField);
+
+    var chains = [];
+    DATA.rows.forEach(function (row) { row.chains.forEach(function (c) { if (chains.indexOf(c) === -1) chains.push(c); }); });
+    chains.sort();
+    var chainField = $('div', { className: 'field' });
+    chainField.appendChild($('label', { for: 'chain', text: 'Chain' }));
+    var chainSelect = $('select', { id: 'chain' });
+    chainSelect.appendChild($('option', { value: '', text: 'All chains' }));
+    chains.forEach(function (c) {
+      var opt = $('option', { value: c, text: c });
+      if (state.chain === c) opt.selected = true;
+      chainSelect.appendChild(opt);
+    });
+    chainSelect.addEventListener('change', function () { state.chain = chainSelect.value; writeHash(state); render(); });
+    chainField.appendChild(chainSelect);
+    controls.appendChild(chainField);
+
+    var watch = $('label', { className: 'check' });
+    var watchInput = $('input', { type: 'checkbox' });
+    watchInput.checked = state.watchlist;
+    watchInput.addEventListener('change', function () { state.watchlist = watchInput.checked; writeHash(state); render(); });
+    watch.appendChild(watchInput);
+    watch.appendChild(document.createTextNode('Watchlist only'));
+    controls.appendChild(watch);
+
+    var tabs = $('div', { className: 'tabs', role: 'group', 'aria-label': 'Board view' });
+    [['board', 'Pre-token'], ['live', 'Live token']].forEach(function (tab) {
+      var btn = $('button', { type: 'button', text: tab[1], 'aria-pressed': String(state.tab === tab[0]) });
+      btn.addEventListener('click', function () { state.tab = tab[0]; writeHash(state); render(); });
+      tabs.appendChild(btn);
+    });
+    controls.appendChild(tabs);
+
+    var filtered = state.tab === 'board' ? sortedBoard(filteredBoard()) : DATA.live;
+    var count = $('p', { className: 'count', text: state.tab === 'board' ? 'Showing ' + filtered.length + ' of ' + DATA.board_size + ' ranked protocols' : 'Showing ' + DATA.live_size + ' live-token protocols by market cap' });
+    controls.appendChild(count);
+    shell.appendChild(controls);
+
+    var panel = $('section', { className: 'panel' });
+    var wrap = $('div', { className: 'table-wrap' });
+    if (filtered.length === 0) {
+      var empty = $('div', { className: 'empty' });
+      empty.appendChild($('h2', { text: 'No protocols match' }));
+      empty.appendChild($('p', { text: 'Loosen the filters to see the board again.' }));
+      var reset = $('button', { className: 'button primary', type: 'button', text: 'Clear all filters' });
+      reset.addEventListener('click', function () { state.q = ''; state.category = ''; state.chain = ''; state.watchlist = false; writeHash(state); render(); });
+      empty.appendChild(reset);
+      wrap.appendChild(empty);
+    } else if (state.tab === 'board') {
+      wrap.appendChild(renderBoardTable(filtered));
+    } else {
+      wrap.appendChild(renderLiveTable());
+    }
+    panel.appendChild(wrap);
+    shell.appendChild(panel);
+    shell.appendChild(renderModelPanel());
+    main.appendChild(shell);
+    main.setAttribute('aria-busy', 'false');
+
+    if (state.selected) {
+      var row = DATA.rows.find(function (r) { return r.slug === state.selected; });
+      if (row) openDetail(row.slug, true);
+    } else if (detail && detail.open) {
+      // The hash no longer names a protocol (a filter link, a fresh load): the detail
+      // view must close with it, or it would cover the board it no longer belongs to.
+      selectedRow = null;
+      detail.close();
+    }
+  }
+
+  // --- detail view -------------------------------------------------------------
+  function openDetail(slug, keep) {
+    var row = DATA.rows.find(function (r) { return r.slug === slug; });
+    if (!row) return;
+    selectedRow = row;
+    state.selected = slug;
+    if (!keep) writeHash(state);
+    if (!detail) {
+      detail = document.createElement('dialog');
+      detail.className = 'detail';
+      document.body.appendChild(detail);
+    }
+    detail.innerHTML = '';
+    var head = $('div', { className: 'detail-head' });
+    var headText = $('div');
+    var badgeRow = $('div');
+    badgeRow.appendChild(badge(row));
+    headText.appendChild(badgeRow);
+    headText.appendChild($('h2', { text: row.name }));
+    headText.appendChild($('p', { className: 'sub', text: [row.category || 'Other', row.chains.join(', '), row.listed_at ? 'Listed ' + formatDate(row.listed_at) + ' (' + formatAge(row.age_days) + ' old)' : 'Listed date unknown'].join(' · ') }));
+    head.appendChild(headText);
+    var close = $('button', { className: 'close', type: 'button', text: 'Close' });
+    close.addEventListener('click', closeDetail);
+    head.appendChild(close);
+    detail.appendChild(head);
+
+    var value = $('section', { className: 'detail-section', 'aria-labelledby': 'value-title' });
+    value.appendChild($('h3', { id: 'value-title', text: 'Implied value' }));
+    var equation = $('div', { className: 'equation' });
+    var age = row.age_days == null ? (MODEL.unknown_age_days || 365) : row.age_days;
+    var maturity = (MODEL.maturity_floor || 0.6) + (Math.min(Math.max(age, 0), MODEL.maturity_days || 1095) / (MODEL.maturity_days || 1095)) * (MODEL.maturity_range || 0.4);
+    var chainMult = 1 + (MODEL.chain_step || 0.01) * Math.min(row.chains.length, MODEL.chain_cap || 8);
+    [['TVL', formatUSD(row.tvl_usd)], ['Category multiple', formatMultiple(row.category_multiple)], ['7-day change', formatSignedPct(row.change_7d)], ['Growth multiplier', row.growth_multiplier.toFixed(3) + 'x'], ['Maturity multiplier', maturity.toFixed(3) + 'x'], ['Chain multiplier', chainMult.toFixed(3) + 'x'], ['Implied value', formatUSD(row.implied_value_usd)]].forEach(function (pair) {
+      var line = $('div');
+      line.appendChild($('span', { text: pair[0] }));
+      line.appendChild($('b', { text: pair[1] }));
+      equation.appendChild(line);
+    });
+    value.appendChild(equation);
+    var recomputed = impliedOf(row);
+    var check = recomputed === row.implied_value_usd
+      ? 'The page recomputes ' + formatUSD(recomputed) + ' from these figures, which matches the board.'
+      : 'The page recomputes ' + formatUSD(recomputed) + ', which does not match the board\u2019s ' + formatUSD(row.implied_value_usd) + '.';
+    value.appendChild($('p', { className: 'sub', text: check }));
+    value.appendChild($('p', { className: 'sub', text: 'Rank #' + row.rank + ' of ' + DATA.board_size + ' by implied value. ' + (row.is_watchlist ? 'On the watchlist.' : 'An early find: it qualifies under the watchlist\u2019s own rules but sits below the $50M TVL floor.') }));
+    detail.appendChild(value);
+
+    var plan = $('section', { className: 'detail-section', 'aria-labelledby': 'plan-title' });
+    plan.appendChild($('h3', { id: 'plan-title', text: 'Farm plan' }));
+    plan.appendChild($('p', { className: 'sub', text: 'Seven steps, generated from this protocol\u2019s own record: its category, its chains, its TVL and its age. The first step uses a fresh wallet; the last step is a log. No step asks you to pay to claim.' }));
+    var steps = $('ol', { className: 'steps' });
+    farmSteps(row).forEach(function (step) {
+      var li = $('li');
+      var parts = step.split(/ Cost: | Time: /);
+      li.appendChild($('b', { text: parts[0] || step }));
+      var costText = [];
+      if (parts[1]) costText.push('Cost: ' + parts[1].replace(/\.$/, ''));
+      if (parts[2]) costText.push('Time: ' + parts[2].replace(/\.$/, ''));
+      li.appendChild($('span', { className: 'cost', text: costText.join(' · ') }));
+      steps.appendChild(li);
+    });
+    plan.appendChild(steps);
+    detail.appendChild(plan);
+
+    if (!detail.open) detail.showModal();
+    var rows = tbody ? tbody.querySelectorAll('tr') : [];
+    rows.forEach(function (tr) {
+      if (tr.getAttribute('data-slug') === slug) tr.setAttribute('data-selected', 'true');
+      else tr.removeAttribute('data-selected');
+    });
+  }
+  function closeDetail() {
+    selectedRow = null;
+    state.selected = '';
+    writeHash(state);
+    if (detail && detail.open) detail.close();
+    var rows = tbody ? tbody.querySelectorAll('tr') : [];
+    rows.forEach(function (tr) { tr.removeAttribute('data-selected'); });
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && detail && detail.open) closeDetail();
+  });
+  window.addEventListener('hashchange', function () {
+    state = readHash();
+    render();
+  });
+
+  render();
+})();
