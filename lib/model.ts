@@ -377,42 +377,113 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
 
 /**
  * A second, different qualifying action for the same protocol, so the plan is not one deposit
- * repeated: it follows the category too, and it is the step most farm plans leave out.
+ * repeated: it follows the category too, and it is the step most farm plans leave out. When the
+ * protocol runs on a second chain, the step names that chain instead of saying "a different
+ * chain": the plan names the protocol's own chains, not a placeholder.
  */
-function secondActionFor(p: SnapshotProtocol, capital: number, chain: string): string {
+function secondActionFor(p: SnapshotProtocol, capital: number, chain: string, secondChain: string | null): string {
   const c = (p.category ?? '').toLowerCase();
   const name = p.name;
   const half = Math.max(25, Math.round(capital / 2));
   if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Borrow $${half} against the deposit on ${name}, then repay it in the same week so the borrow side is used too.`;
   if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Swap $${half} through ${name}'s router on ${chain} once, so the position shows swap volume as well as liquidity.`;
-  if (c.includes('curator') || c.includes('allocator')) return `Deposit $${half} into a second ${name} vault on a different chain, so the activity spans two of its vaults.`;
+  if (c.includes('curator') || c.includes('allocator')) return secondChain !== null ? `Deposit $${half} into a second ${name} vault on ${secondChain}, so the activity spans two of its chains.` : `Deposit $${half} into a second ${name} vault on a different chain, so the activity spans two of its vaults.`;
   if (c.includes('perpetual') || c.includes('derivative')) return `Close the first hedge and open a second one in the opposite direction for a day, so the account shows two trades.`;
   if (c.includes('prediction')) return `Settle the first position and place a second one on a different market, so the account shows two markets.`;
   if (c.includes('stable')) return `Redeem $${half} of the stable asset back to USDC and re-mint it, so the account shows a mint and a redeem.`;
   if (c.includes('rwa')) return `Transfer the yield asset to a second wallet you control and back, so the holding is active on chain.`;
   if (c.includes('insurance')) return `File one test claim on a small covered position, or stake $${half} in the protocol's cover pool if it offers one.`;
   if (c.includes('staking') || c.includes('restak')) return `Restake the staking receipt once more through ${name}, so the account shows two staking actions.`;
-  return `Use ${name}'s app a second way, such as a swap, a vote or a second deposit of $${half}, so the activity is not a single action.`;
+  return secondChain !== null ? `Use ${name}'s app on ${secondChain} a second way, such as a swap, a vote or a second deposit of $${half}, so the activity spans two of its chains.` : `Use ${name}'s app a second way, such as a swap, a vote or a second deposit of $${half}, so the activity is not a single action.`;
 }
 
 /**
- * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is derived
- * from the protocol's own record (category, chains, TVL, age), never from a hand-written list of
- * names. Two of the seven steps are category-specific actions; the rest are the wallet, the weekly
- * cadence, the hold, the claim check and the log.
+ * How often to act, from the protocol's own 7-day change: a growing TVL earns a faster cadence,
+ * because the activity that counts is the activity while it grows; a TVL falling more than 10%
+ * in a week earns a weekly check with an unwind trigger instead of a blind routine.
+ */
+function cadenceFor(p: SnapshotProtocol): FarmStep {
+  const change = p.change_7d;
+  if (change !== null && change > 0) {
+    return {
+      text: `Check the position twice a week while the TVL is growing: one qualifying action every three or four days, such as a deposit, a borrow, a swap or a vote.`,
+      cost: 'about $2 of gas a week',
+      time: '10 minutes twice a week',
+    };
+  }
+  if (change !== null && change < -10) {
+    return {
+      text: `Check the position once a week, and if the TVL falls another 10% from here, unwind half the position.`,
+      cost: 'about $2 of gas a week',
+      time: '10 minutes a week',
+    };
+  }
+  return {
+    text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
+    cost: 'about $2 of gas a week',
+    time: '10 minutes a week',
+  };
+}
+
+/**
+ * How much to risk, from the protocol's own 7-day change: the size is decided before the deposit,
+ * and it follows the direction the TVL is moving. A protocol whose TVL fell more than 10% in a
+ * week earns a half-size position until the outflow stops; one whose TVL grew earns the full size,
+ * with half the farming budget kept in reserve in case the growth reverses.
+ */
+function sizingFor(p: SnapshotProtocol, capital: number): FarmStep {
+  const change = p.change_7d;
+  if (change === null) {
+    return {
+      text: `DefiLlama reports no 7-day change for this protocol, so size the first position at $${capital} and watch the first week's movement before adding more.`,
+      cost: `$${capital} of capital at risk`,
+      time: '5 minutes to size',
+    };
+  }
+  if (change < -10) {
+    const half = Math.max(25, Math.round(capital / 2));
+    return {
+      text: `TVL fell ${Math.abs(change).toFixed(1)}% in 7 days, so size this position at $${half} — half the usual $${capital} — until the outflow stops.`,
+      cost: `$${half} of capital at risk`,
+      time: '5 minutes to size',
+    };
+  }
+  if (change > 5) {
+    return {
+      text: `TVL grew ${change.toFixed(1)}% in 7 days, so the full $${capital} position is justified; keep the other half of your farming budget in reserve in case the growth reverses.`,
+      cost: `$${capital} of capital at risk`,
+      time: '5 minutes to size',
+    };
+  }
+  return {
+    text: `TVL moved ${change >= 0 ? '+' : ''}${change.toFixed(1)}% in 7 days, so size the first position at $${capital} and re-check the 7-day change before adding more.`,
+    cost: `$${capital} of capital at risk`,
+    time: '5 minutes to size',
+  };
+}
+
+/**
+ * A protocol's farm plan: eight steps, each an action with a cost and a time. The plan is derived
+ * from the protocol's own record (category, chains, TVL, age, 7-day change), never from a
+ * hand-written list of names. Five of the eight steps vary with the protocol: the sizing and the
+ * cadence follow its 7-day change, the main action and the second action follow its category and
+ * name its chains, and the hold follows its age. The wallet, the claim check and the log are the
+ * same for every protocol because they are the same job every time.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
+  const secondChain = p.chains.length > 1 ? p.chains[1]! : null;
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const action = actionFor(p, capital, chain);
-  const second = secondActionFor(p, capital, chain);
+  const second = secondActionFor(p, capital, chain, secondChain);
   return [
     {
       text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
       cost: 'under $3 of gas for the first transaction',
       time: '5 minutes',
     },
+    sizingFor(p, capital),
     {
       text: action,
       cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
@@ -423,11 +494,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       cost: `about $${Math.max(2, Math.round(capital / 25))} of gas`,
       time: '10 minutes',
     },
-    {
-      text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
-      cost: 'about $2 of gas a week',
-      time: '10 minutes a week',
-    },
+    cadenceFor(p),
     {
       text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`,
       cost: `the $${capital} stays in the position`,
