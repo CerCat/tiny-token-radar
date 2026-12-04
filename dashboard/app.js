@@ -88,31 +88,51 @@
     if (c.indexOf('insurance') !== -1) return 'Buy $' + capital + ' of cover from ' + name + ' on ' + chain + ' and keep the policy.';
     return 'Deposit $' + capital + ' of USDC into ' + name + ' on ' + chain + ' and keep the position open.';
   }
-  function secondActionFor(row, capital, chain) {
+  function secondActionFor(row, capital, chain, secondChain) {
     var c = (row.category || '').toLowerCase();
     var name = row.name;
     var half = Math.max(25, Math.round(capital / 2));
     if (c.indexOf('lend') !== -1 || c.indexOf('cdp') !== -1 || c.indexOf('collateral') !== -1) return 'Borrow $' + half + ' against the deposit on ' + name + ', then repay it in the same week so the borrow side is used too.';
     if (c.indexOf('dex') !== -1 || c.indexOf('yield') !== -1 || c.indexOf('leveraged farm') !== -1) return 'Swap $' + half + ' through ' + name + '\'s router on ' + chain + ' once, so the position shows swap volume as well as liquidity.';
-    if (c.indexOf('curator') !== -1 || c.indexOf('allocator') !== -1) return 'Deposit $' + half + ' into a second ' + name + ' vault on a different chain, so the activity spans two of its vaults.';
+    if (c.indexOf('curator') !== -1 || c.indexOf('allocator') !== -1) return secondChain ? 'Deposit $' + half + ' into a second ' + name + ' vault on ' + secondChain + ', so the activity spans two of its chains.' : 'Deposit $' + half + ' into a second ' + name + ' vault on a different chain, so the activity spans two of its vaults.';
     if (c.indexOf('perpetual') !== -1 || c.indexOf('derivative') !== -1) return 'Close the first hedge and open a second one in the opposite direction for a day, so the account shows two trades.';
     if (c.indexOf('prediction') !== -1) return 'Settle the first position and place a second one on a different market, so the account shows two markets.';
     if (c.indexOf('stable') !== -1) return 'Redeem $' + half + ' of the stable asset back to USDC and re-mint it, so the account shows a mint and a redeem.';
     if (c.indexOf('rwa') !== -1) return 'Transfer the yield asset to a second wallet you control and back, so the holding is active on chain.';
     if (c.indexOf('insurance') !== -1) return 'File one test claim on a small covered position, or stake $' + half + ' in the protocol\'s cover pool if it offers one.';
     if (c.indexOf('staking') !== -1 || c.indexOf('restak') !== -1) return 'Restake the staking receipt once more through ' + name + ', so the account shows two staking actions.';
-    return 'Use ' + name + '\'s app a second way, such as a swap, a vote or a second deposit of $' + half + ', so the activity is not a single action.';
+    return secondChain ? 'Use ' + name + '\'s app on ' + secondChain + ' a second way, such as a swap, a vote or a second deposit of $' + half + ', so the activity spans two of its chains.' : 'Use ' + name + '\'s app a second way, such as a swap, a vote or a second deposit of $' + half + ', so the activity is not a single action.';
   }
-  /** A protocol's farm plan: seven steps, each an action with a cost and a time. */
+  /** How often to act, from the row's own 7-day change: growing TVL earns a faster cadence, a TVL falling more than 10% in a week earns a weekly check with an unwind trigger. */
+  function cadenceFor(row) {
+    var change = row.change_7d;
+    if (change != null && change > 0) return { text: 'Check the position twice a week while the TVL is growing: one qualifying action every three or four days, such as a deposit, a borrow, a swap or a vote.', cost: 'about $2 of gas a week', time: '10 minutes twice a week' };
+    if (change != null && change < -10) return { text: 'Check the position once a week, and if the TVL falls another 10% from here, unwind half the position.', cost: 'about $2 of gas a week', time: '10 minutes a week' };
+    return { text: 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.', cost: 'about $2 of gas a week', time: '10 minutes a week' };
+  }
+  /** How much to risk, from the row's own 7-day change: the size is decided before the deposit. A TVL that fell more than 10% in a week earns a half-size position; one that grew earns the full size. */
+  function sizingFor(row, capital) {
+    var change = row.change_7d;
+    if (change == null) return { text: 'DefiLlama reports no 7-day change for this protocol, so size the first position at $' + capital + ' and watch the first week\'s movement before adding more.', cost: '$' + capital + ' of capital at risk', time: '5 minutes to size' };
+    if (change < -10) {
+      var half = Math.max(25, Math.round(capital / 2));
+      return { text: 'TVL fell ' + Math.abs(change).toFixed(1) + '% in 7 days, so size this position at $' + half + ' \u2014 half the usual $' + capital + ' \u2014 until the outflow stops.', cost: '$' + half + ' of capital at risk', time: '5 minutes to size' };
+    }
+    if (change > 5) return { text: 'TVL grew ' + change.toFixed(1) + '% in 7 days, so the full $' + capital + ' position is justified; keep the other half of your farming budget in reserve in case the growth reverses.', cost: '$' + capital + ' of capital at risk', time: '5 minutes to size' };
+    return { text: 'TVL moved ' + (change >= 0 ? '+' : '') + change.toFixed(1) + '% in 7 days, so size the first position at $' + capital + ' and re-check the 7-day change before adding more.', cost: '$' + capital + ' of capital at risk', time: '5 minutes to size' };
+  }
+  /** A protocol's farm plan: eight steps, each an action with a cost and a time. It mirrors lib/model.ts exactly: the page recomputes the plan from the row so the two can be checked against each other. */
   function farmSteps(row) {
     var chain = chainOf(row);
+    var secondChain = row.chains.length > 1 ? row.chains[1] : null;
     var capital = capitalFor(row);
     var hold = holdDaysFor(row);
     var steps = [
       { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
+      sizingFor(row, capital),
       { text: actionFor(row, capital, chain), cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up' },
-      { text: secondActionFor(row, capital, chain), cost: 'about $' + Math.max(2, Math.round(capital / 25)) + ' of gas', time: '10 minutes' },
-      { text: 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
+      { text: secondActionFor(row, capital, chain, secondChain), cost: 'about $' + Math.max(2, Math.round(capital / 25)) + ' of gas', time: '10 minutes' },
+      cadenceFor(row),
       { text: 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot.', cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
       { text: 'Before you withdraw, open the protocol\'s own points or rewards page and claim only from the link it publishes.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
       { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' }
@@ -318,6 +338,31 @@
     return panel;
   }
 
+  /** Early momentum: the five early finds whose TVL grew fastest in the last 7 days. An early find records no token and sits below the $50M watchlist floor; the growth is the snapshot's own 7-day figure, shown beside the TVL and the implied value so the size behind the percentage is visible. */
+  function renderMomentum() {
+    var early = DATA.rows.filter(function (row) { return !row.is_watchlist && row.change_7d != null && row.tvl_usd >= 10000000; });
+    early.sort(function (a, b) { return b.change_7d - a.change_7d; });
+    var top = early.slice(0, 5);
+    var section = $('section', { className: 'panel momentum', 'aria-labelledby': 'momentum-title' });
+    section.appendChild($('h2', { id: 'momentum-title', text: 'Early momentum' }));
+    section.appendChild($('p', { className: 'sub', text: 'The five early finds whose TVL grew fastest in the last 7 days. Click one to open its farm plan.' }));
+    var list = $('ol', { className: 'momentum-list' });
+    top.forEach(function (row) {
+      var li = $('li');
+      var btn = $('button', { type: 'button' });
+      btn.addEventListener('click', function () { openDetail(row.slug); });
+      btn.appendChild($('b', { text: row.name }));
+      btn.appendChild($('span', { className: 'num pos', text: formatSignedPct(row.change_7d) + ' in 7d' }));
+      btn.appendChild($('span', { className: 'num', text: formatUSD(row.tvl_usd) + ' TVL' }));
+      btn.appendChild($('span', { className: 'num', text: formatUSD(row.implied_value_usd) + ' implied' }));
+      btn.appendChild($('span', { className: 'num', text: '#' + row.rank }));
+      li.appendChild(btn);
+      list.appendChild(li);
+    });
+    section.appendChild(list);
+    return section;
+  }
+
   function render() {
     main.innerHTML = '';
     var shell = $('div', { className: 'shell' });
@@ -336,7 +381,7 @@
     var lede = $('div', { className: 'lede' });
     var intro = $('div');
     intro.appendChild($('h1', { text: 'Which pre-token protocols are worth farming?' }));
-    intro.appendChild($('p', { text: 'Every protocol in this snapshot that has no token and is not a wrapped, staked or bridged product, ranked by the implied value its TVL would carry at the market\u2019s own multiple for its category. ' + DATA.watchlist_size + ' protocols are on the watchlist; ' + DATA.early_size + ' more qualify early. Live-token protocols are set aside on their own tab, priced by the market, not by the model.' }));
+    intro.appendChild($('p', { text: 'Every protocol in this snapshot that records no token and is not a wrapped, staked or bridged product, ranked by the implied value its TVL would carry at the market\u2019s own multiple for its category. ' + DATA.watchlist_size + ' protocols are on the watchlist; ' + DATA.early_size + ' more qualify early. Live-token protocols are set aside on their own tab, priced by the market, not by the model.' }));
     lede.appendChild(intro);
     var facts = $('div', { className: 'facts' });
     [['Watchlist covered', DATA.watchlist_size + ' of ' + DATA.watchlist_size], ['Ranked protocols', String(DATA.board_size)], ['Early finds', String(DATA.early_size)], ['Live-token set', String(DATA.live_size)]].forEach(function (fact) {
@@ -347,6 +392,7 @@
     });
     lede.appendChild(facts);
     shell.appendChild(lede);
+    shell.appendChild(renderMomentum());
 
     var controls = $('div', { className: 'controls' });
     var searchField = $('div', { className: 'field' });
@@ -490,7 +536,7 @@
 
     var plan = $('section', { className: 'detail-section', 'aria-labelledby': 'plan-title' });
     plan.appendChild($('h3', { id: 'plan-title', text: 'Farm plan' }));
-    plan.appendChild($('p', { className: 'sub', text: 'Seven steps, generated from this protocol\u2019s own record: its category, its chains, its TVL and its age. The first step uses a fresh wallet; the last step is a log. No step asks you to pay to claim.' }));
+    plan.appendChild($('p', { className: 'sub', text: 'Eight steps, generated from this protocol\u2019s own record: its category, its chains, its TVL, its age and its 7-day change. The first step uses a fresh wallet; the last step is a log. No step asks you to pay to claim.' }));
     var steps = $('ol', { className: 'steps' });
     farmSteps(row).forEach(function (step) {
       var li = $('li');

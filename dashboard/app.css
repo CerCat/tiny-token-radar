@@ -111,6 +111,12 @@ tbody tr.top1 td:first-child { color: var(--gold); font-weight: 700; }
 .badge.live::before { background: var(--negative); }
 
 .model { margin-top: var(--step-4); padding: var(--step-5); display: grid; gap: var(--step-3); }
+.momentum { margin-top: var(--step-4); padding: var(--step-5); display: grid; gap: var(--step-3); }
+.momentum-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--step-3); }
+.momentum-list button { display: grid; gap: 2px; width: 100%; min-height: 0; text-align: left; background: var(--accent-soft); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--step-3); }
+.momentum-list button:hover { border-color: var(--accent); }
+.momentum-list b { font-weight: 600; font-size: 14px; }
+.momentum-list .num { font-size: 12px; }
 .formula { font-family: var(--font-num); font-size: 13px; line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; }
 .model table { font-size: 13px; }
 .model th, .model td { padding: var(--step-2) var(--step-3); }
