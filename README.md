@@ -31,10 +31,24 @@ category, and hands in a static dashboard with a farm plan for each one.
   No protocol name is ever special-cased: the same function scores every
   row, and the category multiples are computed from the snapshot at run
   time.
-- **Farm plans**: seven steps per protocol, generated from its own record
-  (category, chains, TVL, age) — two category-specific actions, a weekly
-  cadence, a hold, a claim check and a log. Each step states what it costs
-  and how long it takes. No step asks you to pay to claim.
+- **Farm plans**: eight steps per protocol, generated from its own record
+  (category, chains, TVL, age, 7-day change) — the sizing is decided
+  before the deposit and follows the 7-day change (a TVL that fell more
+  than 10% in a week earns a half-size position), two category-specific
+  actions that name the protocol's own chains, a cadence that follows the
+  7-day change, a hold, a claim check and a log. Each step states what it
+  costs and how long it takes. No step asks you to pay to claim.
+- **Early momentum**: the dashboard names the five early finds whose TVL
+  grew fastest in the last 7 days, beside their TVL and implied value.
+
+The valuation formula is unchanged from the first entry (model radar-2):
+two growth variants were tested against this snapshot — a full growth
+weight (1.0 instead of 0.5) and a percentile growth factor — and both
+moved the board by almost nothing (rank correlation 0.997 and 0.996
+against the first entry, top 10 unchanged), because this snapshot was
+taken in a down week: the median protocol fell 8.2% in 7 days, so the
+growth factor is near 1.0 for nine rows in ten. Tuning it would be a
+cosmetic change, so the formula stays as it is.
 
 ## The dashboard
 
