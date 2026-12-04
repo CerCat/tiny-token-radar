@@ -463,12 +463,68 @@ function sizingFor(p: SnapshotProtocol, capital: number): FarmStep {
 }
 
 /**
- * A protocol's farm plan: eight steps, each an action with a cost and a time. The plan is derived
+ * The risk check, from the protocol's own record: the step that looks before the deposit.
+ * A TVL falling more than 10% in a week earns a check that the outflow has slowed; a young
+ * protocol earns a check that it publishes an audit or a public codebase; a protocol on one
+ * chain only earns a note that a chain outage halts the position; the rest earn a re-check of
+ * the figures the board was built from. It costs nothing but the check, and it is the step
+ * that keeps a fast-growing board from becoming a blind deposit.
+ */
+function riskFor(p: SnapshotProtocol, age: number | null, chain: string): FarmStep {
+  const change = p.change_7d;
+  if (change !== null && change < -10) {
+    return {
+      text: `TVL fell ${Math.abs(change).toFixed(1)}% in 7 days, so before you deposit, check the outflow has slowed on the protocol's own TVL page; if it is still falling, wait a week and re-check.`,
+      cost: 'nothing but the check',
+      time: '10 minutes',
+    };
+  }
+  if (age !== null && age < 180) {
+    return {
+      text: `This protocol has run ${age} days with no token, so before you deposit, check it publishes an audit or a public codebase; a young protocol with neither is not one to farm first.`,
+      cost: 'nothing but the check',
+      time: '10 minutes',
+    };
+  }
+  if (p.chains.length <= 1) {
+    return {
+      text: `It runs on ${chain} only, so a chain outage halts the position; keep the position small enough that one halted chain does not strand your whole farming budget.`,
+      cost: 'nothing but the check',
+      time: '5 minutes',
+    };
+  }
+  return {
+    text: `Check the protocol's TVL and its 7-day change once more before you deposit; if either moved sharply since this board was built, size the position from the new figures.`,
+    cost: 'nothing but the check',
+    time: '5 minutes',
+  };
+}
+
+/**
+ * The claim check, in the category's own words: what the protocol pays out depends on what it
+ * is, so the step names the rewards the category actually carries instead of a generic points
+ * page. The rule never changes: claim only from the link the protocol itself publishes, and
+ * never pay to claim.
+ */
+function claimFor(p: SnapshotProtocol): FarmStep {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return { text: `Before you withdraw, open ${name}'s rewards page and claim the supply rewards and any borrow-side points, only from the link the protocol itself publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return { text: `Before you withdraw, open ${name}'s rewards page and claim the liquidity fees and any trading rewards, only from the link the protocol itself publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+  if (c.includes('staking') || c.includes('restak')) return { text: `Before you withdraw, open ${name}'s rewards page and claim the staking rewards and any restaking points, only from the link the protocol itself publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+  if (c.includes('perpetual') || c.includes('derivative')) return { text: `Before you withdraw, open ${name}'s rewards page and claim any trading rewards, only from the link the protocol itself publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+  if (c.includes('stable')) return { text: `Before you withdraw, open ${name}'s rewards page and claim any mint rewards, only from the link the protocol itself publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+  return { text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+}
+
+/**
+ * A protocol's farm plan: nine steps, each an action with a cost and a time. The plan is derived
  * from the protocol's own record (category, chains, TVL, age, 7-day change), never from a
- * hand-written list of names. Five of the eight steps vary with the protocol: the sizing and the
- * cadence follow its 7-day change, the main action and the second action follow its category and
- * name its chains, and the hold follows its age. The wallet, the claim check and the log are the
- * same for every protocol because they are the same job every time.
+ * hand-written list of names. Eight of the nine steps vary with the protocol: the risk check
+ * follows its 7-day change, its age and its chains; the sizing and the cadence follow its 7-day
+ * change; the main action and the second action follow its category and name its chains; the
+ * hold follows its age; the claim check follows its category; and the log names its main chain.
+ * The wallet is the same for every protocol because it is the same job every time.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
@@ -483,6 +539,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       cost: 'under $3 of gas for the first transaction',
       time: '5 minutes',
     },
+    riskFor(p, age, chain),
     sizingFor(p, capital),
     {
       text: action,
@@ -500,13 +557,9 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       cost: `the $${capital} stays in the position`,
       time: `${hold} days`,
     },
+    claimFor(p),
     {
-      text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`,
-      cost: 'no fee to check, and never pay to claim',
-      time: '10 minutes',
-    },
-    {
-      text: `Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.`,
+      text: `Write the wallet, the dates and every transaction on ${chain} in a farm log so you can repeat the position or unwind it.`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },
