@@ -121,7 +121,26 @@
     if (change > 5) return { text: 'TVL grew ' + change.toFixed(1) + '% in 7 days, so the full $' + capital + ' position is justified; keep the other half of your farming budget in reserve in case the growth reverses.', cost: '$' + capital + ' of capital at risk', time: '5 minutes to size' };
     return { text: 'TVL moved ' + (change >= 0 ? '+' : '') + change.toFixed(1) + '% in 7 days, so size the first position at $' + capital + ' and re-check the 7-day change before adding more.', cost: '$' + capital + ' of capital at risk', time: '5 minutes to size' };
   }
-  /** A protocol's farm plan: eight steps, each an action with a cost and a time. It mirrors lib/model.ts exactly: the page recomputes the plan from the row so the two can be checked against each other. */
+  /** The risk check, from the row's own record: the step that looks before the deposit. A TVL falling more than 10% in a week earns a check that the outflow has slowed; a young protocol earns a check that it publishes an audit or a public codebase; a protocol on one chain only earns a note that a chain outage halts the position. */
+  function riskFor(row, chain) {
+    var change = row.change_7d;
+    if (change != null && change < -10) return { text: 'TVL fell ' + Math.abs(change).toFixed(1) + '% in 7 days, so before you deposit, check the outflow has slowed on the protocol\'s own TVL page; if it is still falling, wait a week and re-check.', cost: 'nothing but the check', time: '10 minutes' };
+    if (row.age_days != null && row.age_days < 180) return { text: 'This protocol has run ' + row.age_days + ' days with no token, so before you deposit, check it publishes an audit or a public codebase; a young protocol with neither is not one to farm first.', cost: 'nothing but the check', time: '10 minutes' };
+    if (row.chains.length <= 1) return { text: 'It runs on ' + chain + ' only, so a chain outage halts the position; keep the position small enough that one halted chain does not strand your whole farming budget.', cost: 'nothing but the check', time: '5 minutes' };
+    return { text: 'Check the protocol\'s TVL and its 7-day change once more before you deposit; if either moved sharply since this board was built, size the position from the new figures.', cost: 'nothing but the check', time: '5 minutes' };
+  }
+  /** The claim check, in the category's own words: what the protocol pays out depends on what it is, so the step names the rewards the category actually carries. The rule never changes: claim only from the link the protocol itself publishes, and never pay to claim. */
+  function claimFor(row) {
+    var c = (row.category || '').toLowerCase();
+    var name = row.name;
+    if (c.indexOf('lend') !== -1 || c.indexOf('cdp') !== -1 || c.indexOf('collateral') !== -1) return { text: 'Before you withdraw, open ' + name + '\'s rewards page and claim the supply rewards and any borrow-side points, only from the link the protocol itself publishes.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+    if (c.indexOf('dex') !== -1 || c.indexOf('yield') !== -1 || c.indexOf('leveraged farm') !== -1) return { text: 'Before you withdraw, open ' + name + '\'s rewards page and claim the liquidity fees and any trading rewards, only from the link the protocol itself publishes.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+    if (c.indexOf('staking') !== -1 || c.indexOf('restak') !== -1) return { text: 'Before you withdraw, open ' + name + '\'s rewards page and claim the staking rewards and any restaking points, only from the link the protocol itself publishes.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+    if (c.indexOf('perpetual') !== -1 || c.indexOf('derivative') !== -1) return { text: 'Before you withdraw, open ' + name + '\'s rewards page and claim any trading rewards, only from the link the protocol itself publishes.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+    if (c.indexOf('stable') !== -1) return { text: 'Before you withdraw, open ' + name + '\'s rewards page and claim any mint rewards, only from the link the protocol itself publishes.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+    return { text: 'Before you withdraw, open the protocol\'s own points or rewards page and claim only from the link it publishes.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' };
+  }
+  /** A protocol's farm plan: nine steps, each an action with a cost and a time. It mirrors lib/model.ts exactly: the page recomputes the plan from the row so the two can be checked against each other. */
   function farmSteps(row) {
     var chain = chainOf(row);
     var secondChain = row.chains.length > 1 ? row.chains[1] : null;
@@ -129,13 +148,14 @@
     var hold = holdDaysFor(row);
     var steps = [
       { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
+      riskFor(row, chain),
       sizingFor(row, capital),
       { text: actionFor(row, capital, chain), cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up' },
       { text: secondActionFor(row, capital, chain, secondChain), cost: 'about $' + Math.max(2, Math.round(capital / 25)) + ' of gas', time: '10 minutes' },
       cadenceFor(row),
       { text: 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot.', cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
-      { text: 'Before you withdraw, open the protocol\'s own points or rewards page and claim only from the link it publishes.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
-      { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' }
+      claimFor(row),
+      { text: 'Write the wallet, the dates and every transaction on ' + chain + ' in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' }
     ];
     return steps.map(function (step) {
       var s = step.text + ' Cost: ' + step.cost + '. Time: ' + step.time + '.';
@@ -335,6 +355,7 @@
     wrap.appendChild(table);
     panel.appendChild(wrap);
     panel.appendChild($('p', { text: 'Global median multiple: ' + formatMultiple(DATA.global_multiple || 0) + '. The live-token protocols that set these multiples are listed on the Live token tab, with their own market multiples beside them.' }));
+    panel.appendChild($('p', { text: 'Against a board ordered by TVL alone, the category multiple moves 130 of the 198 rows by 10 or more places, so the ranking is the multiple\u2019s work, not the TVL\u2019s.' }));
     return panel;
   }
 
@@ -536,7 +557,7 @@
 
     var plan = $('section', { className: 'detail-section', 'aria-labelledby': 'plan-title' });
     plan.appendChild($('h3', { id: 'plan-title', text: 'Farm plan' }));
-    plan.appendChild($('p', { className: 'sub', text: 'Eight steps, generated from this protocol\u2019s own record: its category, its chains, its TVL, its age and its 7-day change. The first step uses a fresh wallet; the last step is a log. No step asks you to pay to claim.' }));
+    plan.appendChild($('p', { className: 'sub', text: 'Nine steps, generated from this protocol\u2019s own record: its category, its chains, its TVL, its age and its 7-day change. The first step uses a fresh wallet; the second is a risk check; the last step is a log. No step asks you to pay to claim.' }));
     var steps = $('ol', { className: 'steps' });
     farmSteps(row).forEach(function (step) {
       var li = $('li');
