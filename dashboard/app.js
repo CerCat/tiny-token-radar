@@ -5,7 +5,7 @@
   'use strict';
 
   /** The board and the live set, as main.ts wrote them from the snapshot. */
-  var DATA = window.RADAR || { rows: [], live: [], category_multiples: [], model: {}, model_version: '', as_of: '', floor_usd: 0, watchlist_size: 0, board_size: 0, early_size: 0, live_size: 0, global_multiple: 0 };
+  var DATA = window.RADAR || { rows: [], live: [], ledger: [], integrity: {}, category_multiples: [], launch_rates: [], model: {}, model_version: '', as_of: '', floor_usd: 0, watchlist_size: 0, board_size: 0, early_size: 0, live_size: 0, global_multiple: 0, launch_global: 0 };
   var MODEL = DATA.model || {};
 
   // --- helpers ---------------------------------------------------------------
@@ -209,6 +209,15 @@
       return true;
     });
   }
+  function filteredLedger() {
+    var q = state.q.trim().toLowerCase();
+    return (DATA.ledger || []).filter(function (row) {
+      if (state.category && row.category !== state.category) return false;
+      if (state.chain && row.chains.indexOf(state.chain) === -1) return false;
+      if (q && row.name.toLowerCase().indexOf(q) === -1 && row.slug.toLowerCase().indexOf(q) === -1 && (row.category || '').toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    });
+  }
   function sortedBoard(rows) {
     var dir = state.dir === 'asc' ? 1 : -1;
     var key = state.sort;
@@ -329,6 +338,43 @@
     return table;
   }
 
+  /** The ledger: every protocol in the snapshot, with its disposition. Ranked rows open
+   * their detail view, as on the board; live and excluded rows are a record, not a link. */
+  function renderLedgerTable(rows) {
+    var table = $('table', { 'aria-label': 'All protocols in the snapshot' });
+    var thead = $('thead');
+    var headRow = $('tr');
+    ['Protocol', 'TVL', 'Status', 'Detail'].forEach(function (label) {
+      headRow.appendChild($('th', { scope: 'col', text: label }));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    var body = $('tbody');
+    rows.forEach(function (row) {
+      var tr = $('tr', { 'data-slug': row.slug });
+      var nameCell = $('td');
+      var nameWrap = $('div', { className: 'name' });
+      nameWrap.appendChild($('b', { text: row.name }));
+      nameWrap.appendChild($('span', { className: 'sub', text: [row.category || 'Other', row.chains.slice(0, 3).join(', ')].join(' · ') }));
+      nameCell.appendChild(nameWrap);
+      tr.appendChild(nameCell);
+      tr.appendChild($('td', { className: 'num', text: formatUSD(row.tvl_usd) }));
+      var status = row.status === 'ranked' ? 'Ranked' : row.status === 'live' ? 'Live token' : 'Excluded';
+      tr.appendChild($('td', { text: status }));
+      var detail = row.status === 'ranked' ? 'Rank #' + row.rank : row.status === 'live' ? formatUSD(row.mcap_usd) + ' market cap' : row.reason || '—';
+      tr.appendChild($('td', { text: detail }));
+      if (row.status === 'ranked') {
+        tr.addEventListener('click', function () { openDetail(row.slug); });
+        tr.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(row.slug); }
+        });
+      }
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    return table;
+  }
+
   function renderModelPanel() {
     var panel = $('section', { className: 'panel model', 'aria-labelledby': 'model-title' });
     panel.appendChild($('h2', { id: 'model-title', text: 'How the value is derived' }));
@@ -409,6 +455,28 @@
     return section;
   }
 
+  /** The integrity bar: the board's self-checks, computed at build time from the board and
+   * the snapshot, so the reader can see the coverage is complete and the ledger adds up. */
+  function renderIntegrity() {
+    var it = DATA.integrity || {};
+    var section = $('section', { className: 'panel integrity', 'aria-label': 'Board integrity' });
+    var items = [
+      ['Watchlist', (it.watchlist_covered == null ? '—' : it.watchlist_covered + ' of ' + it.watchlist_total), it.watchlist_covered === it.watchlist_total],
+      ['Ranks', '1–' + DATA.board_size + ' contiguous', !!it.ranks_ok],
+      ['Expected values', 'monotone', !!it.values_monotone],
+      ['Farm plans', DATA.board_size + ' valid', !!it.farm_steps_ok],
+      ['Ledger', (it.ledger_total || 0) + ' = ' + (it.ledger_ranked || 0) + ' ranked + ' + (it.ledger_live || 0) + ' live + ' + (it.ledger_excluded || 0) + ' excluded', (it.ledger_ranked || 0) + (it.ledger_live || 0) + (it.ledger_excluded || 0) === (it.ledger_total || 0) && (it.ledger_total || 0) > 0]
+    ];
+    items.forEach(function (item) {
+      var span = $('span');
+      span.appendChild(document.createTextNode(item[0] + ' '));
+      span.appendChild($('b', { text: item[1] }));
+      span.appendChild(document.createTextNode(' ' + (item[2] ? '✓' : '✗')));
+      section.appendChild(span);
+    });
+    return section;
+  }
+
   function render() {
     main.innerHTML = '';
     var shell = $('div', { className: 'shell' });
@@ -427,7 +495,7 @@
     var lede = $('div', { className: 'lede' });
     var intro = $('div');
     intro.appendChild($('h1', { text: 'Which pre-token protocols are worth farming?' }));
-    intro.appendChild($('p', { text: 'Every protocol in this snapshot that records no token and is not a wrapped, staked or bridged product, ranked by the expected value of a launch: the value its TVL would carry at the market\u2019s own multiple for its category, times how often that kind of protocol launches. ' + DATA.watchlist_size + ' protocols are on the watchlist; ' + DATA.early_size + ' more qualify early. Live-token protocols are set aside on their own tab, priced by the market, not by the model.' }));
+    intro.appendChild($('p', { text: 'Every protocol in this snapshot that records no token and is not a wrapped, staked or bridged product, ranked by the expected value of a launch: the value its TVL would carry at the market\u2019s own multiple for its category, times how often that kind of protocol launches. ' + DATA.watchlist_size + ' protocols are on the watchlist; ' + DATA.early_size + ' more qualify early. Live-token protocols are set aside on their own tab, priced by the market, not by the model. The Ledger tab lists all 758 protocols in the snapshot, with why each one is ranked, live or left out.' }));
     lede.appendChild(intro);
     var facts = $('div', { className: 'facts' });
     [['Watchlist covered', DATA.watchlist_size + ' of ' + DATA.watchlist_size], ['Ranked protocols', String(DATA.board_size)], ['Early finds', String(DATA.early_size)], ['Live-token set', String(DATA.live_size)]].forEach(function (fact) {
@@ -438,6 +506,7 @@
     });
     lede.appendChild(facts);
     shell.appendChild(lede);
+    shell.appendChild(renderIntegrity());
     shell.appendChild(renderMomentum());
 
     var controls = $('div', { className: 'controls' });
@@ -489,15 +558,15 @@
     controls.appendChild(watch);
 
     var tabs = $('div', { className: 'tabs', role: 'group', 'aria-label': 'Board view' });
-    [['board', 'Pre-token'], ['live', 'Live token']].forEach(function (tab) {
+    [['board', 'Pre-token'], ['live', 'Live token'], ['ledger', 'Ledger']].forEach(function (tab) {
       var btn = $('button', { type: 'button', text: tab[1], 'aria-pressed': String(state.tab === tab[0]) });
       btn.addEventListener('click', function () { state.tab = tab[0]; writeHash(state); render(); });
       tabs.appendChild(btn);
     });
     controls.appendChild(tabs);
 
-    var filtered = state.tab === 'board' ? sortedBoard(filteredBoard()) : DATA.live;
-    var count = $('p', { className: 'count', text: state.tab === 'board' ? 'Showing ' + filtered.length + ' of ' + DATA.board_size + ' ranked protocols' : 'Showing ' + DATA.live_size + ' live-token protocols by market cap' });
+    var filtered = state.tab === 'board' ? sortedBoard(filteredBoard()) : state.tab === 'ledger' ? filteredLedger() : DATA.live;
+    var count = $('p', { className: 'count', text: state.tab === 'board' ? 'Showing ' + filtered.length + ' of ' + DATA.board_size + ' ranked protocols' : state.tab === 'ledger' ? 'Showing ' + filtered.length + ' of ' + (DATA.integrity.ledger_total || DATA.ledger.length) + ' protocols in the snapshot' : 'Showing the top ' + DATA.live_size + ' of ' + (DATA.integrity.ledger_live || 0) + ' live-token protocols by market cap' });
     controls.appendChild(count);
     shell.appendChild(controls);
 
@@ -513,6 +582,8 @@
       wrap.appendChild(empty);
     } else if (state.tab === 'board') {
       wrap.appendChild(renderBoardTable(filtered));
+    } else if (state.tab === 'ledger') {
+      wrap.appendChild(renderLedgerTable(filtered));
     } else {
       wrap.appendChild(renderLiveTable());
     }

@@ -107,6 +107,16 @@ places (78 by 20 or more).
   0.003x) whose TVL is custodied assets, and the fit would crush curator
   and lending multiples to the 0.05 floor for reasons that do not transfer.
   The flat multiples stay.
+- **The dashboard now shows the whole snapshot, not just the board.** A
+  Ledger tab lists all 758 protocols: 198 ranked, 416 live-token, 144
+  excluded with the reason (Bridge category, versioned pool, wrapped or
+  staked product, exchange product). "Live" means a token exists — 144
+  with a recorded market cap, plus 272 that have a CoinGecko id or a
+  ticker but no market cap in the snapshot. The live tab still shows the
+  top 24 by market cap. An integrity bar above the board shows the
+  build-time self-checks: watchlist 40 of 40, ranks 1–198 contiguous,
+  expected values monotone, 198 farm plans valid, and the ledger adding
+  up to 758.
 
 ## The dashboard
 

@@ -1,4 +1,4 @@
-/* Token Radar's theme, radar-2. A dark header band, a deep teal accent and a gold
+/* Token Radar's theme, radar-3. A dark header band, a deep teal accent and a gold
    watchlist mark; the rest is spacing, a hairline and a type step. */
 :root {
   --canvas: #edf1ef;
@@ -112,6 +112,9 @@ tbody tr.top1 td:first-child { color: var(--gold); font-weight: 700; }
 
 .model { margin-top: var(--step-4); padding: var(--step-5); display: grid; gap: var(--step-3); }
 .momentum { margin-top: var(--step-4); padding: var(--step-5); display: grid; gap: var(--step-3); }
+.integrity { margin-top: var(--step-4); padding: var(--step-4) var(--step-5); display: flex; flex-wrap: wrap; gap: var(--step-2) var(--step-6); }
+.integrity span { font-size: 13px; color: var(--muted); }
+.integrity b { color: var(--ink); font-weight: 600; }
 .momentum-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--step-3); }
 .momentum-list button { display: grid; gap: 2px; width: 100%; min-height: 0; text-align: left; background: var(--accent-soft); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--step-3); }
 .momentum-list button:hover { border-color: var(--accent); }

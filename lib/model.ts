@@ -192,6 +192,32 @@ export interface LaunchRate {
   rate: number;
 }
 
+/** One row of the snapshot's ledger: every protocol in the snapshot, with its disposition. */
+export interface LedgerRow {
+  slug: string;
+  name: string;
+  category: string | null;
+  chains: string[];
+  tvl_usd: number;
+  status: 'ranked' | 'live' | 'excluded';
+  rank: number | null;
+  mcap_usd: number | null;
+  reason: string | null;
+}
+
+/** The board's self-checks, as the dashboard's integrity bar shows them. */
+export interface BoardIntegrity {
+  watchlist_covered: number;
+  watchlist_total: number;
+  ranks_ok: boolean;
+  values_monotone: boolean;
+  farm_steps_ok: boolean;
+  ledger_total: number;
+  ledger_ranked: number;
+  ledger_live: number;
+  ledger_excluded: number;
+}
+
 /** Everything the dashboard needs: the board, the live set, and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -207,6 +233,8 @@ export interface RadarData {
   category_multiples: CategoryMultiple[];
   launch_global: number;
   launch_rates: LaunchRate[];
+  ledger: LedgerRow[];
+  integrity: BoardIntegrity;
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -659,6 +687,59 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
     }));
 }
 
+/**
+ * Why a pre-token protocol is not rankable: the first exclusion rule it fails, in the same
+ * order isRankable checks them. A live-token protocol has no reason: it is set aside, not
+ * excluded. Null means the protocol passes every rule.
+ */
+export function exclusionReason(p: SnapshotProtocol): string | null {
+  if (!isPreToken(p)) return null;
+  if (p.category !== null && EXCLUDED_CATEGORIES.has(p.category)) return `${p.category} category`;
+  if (VERSIONED.test(p.name)) return 'versioned pool';
+  if (WRAPPED.test(p.name)) return 'wrapped or staked product';
+  if (EXCHANGES.some((e) => p.name.startsWith(e))) return 'exchange product';
+  return null;
+}
+
+/** The snapshot's ledger: all 758 protocols, each with its disposition — ranked with its rank,
+ * live with its market cap, or excluded with the reason. Sorted by TVL, strongest first, so the
+ * reader can see the whole universe the board was drawn from, not just the rows it kept. */
+export function buildLedger(snapshot: Snapshot, board: BoardRow[]): LedgerRow[] {
+  const rankBySlug = new Map(board.map((r) => [r.slug, r.rank]));
+  return [...snapshot.protocols]
+    .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : 1))
+    .map((p) => {
+      if (rankBySlug.has(p.slug)) {
+        return { slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, status: 'ranked' as const, rank: rankBySlug.get(p.slug)!, mcap_usd: null, reason: null };
+      }
+      if (!isPreToken(p)) {
+        return { slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, status: 'live' as const, rank: null, mcap_usd: p.mcap_usd, reason: null };
+      }
+      return { slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, status: 'excluded' as const, rank: null, mcap_usd: null, reason: exclusionReason(p) };
+    });
+}
+
+/** The board's self-checks, computed from the board and the snapshot: coverage, rank order,
+ * monotone values, valid farm steps, and the ledger's counts. */
+export function boardIntegrity(board: BoardRow[], snapshot: Snapshot, ledger: LedgerRow[]): BoardIntegrity {
+  const slugs = new Set(board.map((r) => r.slug));
+  const ranks = board.map((r) => r.rank).sort((a, b) => a - b);
+  const ranksOk = ranks.every((r, i) => r === i + 1);
+  const valuesOk = board.every((r, i) => i === 0 || r.implied_value_usd <= board[i - 1]!.implied_value_usd);
+  const stepsOk = board.every((r) => r.farm_steps.length >= 3 && r.farm_steps.length <= 12 && r.farm_steps.every((s) => s.length >= 20 && s.length <= 600));
+  return {
+    watchlist_covered: snapshot.watchlist.filter((s) => slugs.has(s)).length,
+    watchlist_total: snapshot.watchlist.length,
+    ranks_ok: ranksOk,
+    values_monotone: valuesOk,
+    farm_steps_ok: stepsOk,
+    ledger_total: ledger.length,
+    ledger_ranked: ledger.filter((r) => r.status === 'ranked').length,
+    ledger_live: ledger.filter((r) => r.status === 'live').length,
+    ledger_excluded: ledger.filter((r) => r.status === 'excluded').length,
+  };
+}
+
 /** A board row's compact form for data.js, with the farm plan generated in the page. */
 export function radarRow(row: BoardRow): RadarRow {
   return {
@@ -689,6 +770,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const live = liveRows(snapshot);
   const multiples = categoryMultiples(snapshot, model);
   const launch = launchPropensities(snapshot, model);
+  const ledger = buildLedger(snapshot, board);
+  const integrity = boardIntegrity(board, snapshot, ledger);
   const early = board.filter((r) => !r.is_watchlist).length;
   const radar: RadarData = {
     as_of: snapshot.as_of,
@@ -704,6 +787,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     category_multiples: multiples.table,
     launch_global: launch.global,
     launch_rates: launch.table,
+    ledger,
+    integrity,
     rows: board.map(radarRow),
     live,
   };
