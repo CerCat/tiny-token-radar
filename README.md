@@ -117,6 +117,20 @@ places (78 by 20 or more).
   build-time self-checks: watchlist 40 of 40, ranks 1–198 contiguous,
   expected values monotone, 198 farm plans valid, and the ledger adding
   up to 758.
+- **Each farm now carries a net-yield verdict.** From the plan's own
+  numbers — $3 for the first transaction, $8 or $4 to set the position
+  up, the second action, $2 a week of cadence gas — plus 5% a year of
+  forgone yield on the position, each row shows what its farm costs
+  ($18–$29, gas dominates; the opportunity cost is $0.21–$0.82) and the
+  airdrop it must return to break even. The verdict is the break-even as
+  a share of the protocol's expected value: under 1 in 100,000 is
+  strong (73 rows), under 1 in 20,000 fair (90), above that thin (35).
+  The honest caveat, printed on every detail view: every farm on this
+  board breaks even on under 0.021% of its expected value, so the
+  verdict is relative within the board — its share-rank correlates
+  0.991 with the expected-value rank — and what it adds is the dollar
+  cost of this farm. Whether a $50–$250 position earns that share
+  depends on how the airdrop is split, which the snapshot cannot say.
 
 ## The dashboard
 

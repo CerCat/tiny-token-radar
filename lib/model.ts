@@ -113,6 +113,18 @@ export interface FarmStep {
   time: string;
 }
 
+/** One row's farm verdict: what this farm costs, and what share of the protocol's expected
+ * launch value one farmer's airdrop must reach to cover it. */
+export interface FarmVerdict {
+  capital_usd: number;
+  hold_days: number;
+  gas_usd: number;
+  opportunity_usd: number;
+  break_even_usd: number;
+  break_even_share: number;
+  tier: 'strong' | 'fair' | 'thin';
+}
+
 /** One row of board.json: the ranked board's row. */
 export interface BoardRow {
   rank: number;
@@ -141,6 +153,7 @@ export interface BoardRow {
     age_days: number | null;
   };
   farm_steps: string[];
+  farm_verdict: FarmVerdict;
 }
 
 /** The dashboard's compact view of one row, with farm plans generated in the page. */
@@ -163,6 +176,7 @@ export interface RadarRow {
   chain_multiplier: number;
   launch_propensity: number;
   is_watchlist: boolean;
+  farm_verdict: FarmVerdict;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -428,6 +442,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       age_days: s.age,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
+    farm_verdict: farmVerdict(s.p, s.age, s.expected),
   }));
 }
 
@@ -460,6 +475,37 @@ function holdDaysFor(age: number | null): number {
   if (age < 180) return 60;
   if (age < 365) return 45;
   return 30;
+}
+
+/**
+ * The farm's net-yield verdict, from the plan's own numbers plus two stated assumptions.
+ * Gas is the plan's own gas: $3 for the first transaction, $8 or $4 to set the position up,
+ * max($2, capital/25) for the second action, and the plan's $2 a week of cadence gas for the
+ * hold. Opportunity cost is 5% a year on the capital for the hold. Break-even is gas plus
+ * opportunity cost; the share is break-even over the row's expected value — the fraction of
+ * the protocol's expected launch value one farmer's airdrop must reach. Tiers are round
+ * shares: under 1 in 100,000 is strong, under 1 in 20,000 fair, above that thin. Honest
+ * caveat: every row on this board breaks even on under 0.03% of its expected value, so the
+ * tiers are relative within the board — the verdict mostly restates the ranking, and what it
+ * adds is the dollar cost of this farm.
+ */
+export function farmVerdict(p: SnapshotProtocol, age: number | null, expectedValueUsd: number): FarmVerdict {
+  const capital = capitalFor(p);
+  const hold = holdDaysFor(age);
+  const gas = 3 + (capital >= 150 ? 8 : 4) + Math.max(2, Math.round(capital / 25)) + 2 * (hold / 7);
+  const opportunity = 0.05 * capital * hold / 365;
+  const breakEven = Math.round((gas + opportunity) * 100) / 100;
+  const share = breakEven / expectedValueUsd;
+  const tier = share < 1e-5 ? 'strong' : share < 5e-5 ? 'fair' : 'thin';
+  return {
+    capital_usd: capital,
+    hold_days: hold,
+    gas_usd: Math.round(gas * 100) / 100,
+    opportunity_usd: Math.round(opportunity * 100) / 100,
+    break_even_usd: breakEven,
+    break_even_share: share,
+    tier,
+  };
 }
 
 /** The category's main action, in the words a farmer can follow. */
@@ -761,6 +807,7 @@ export function radarRow(row: BoardRow): RadarRow {
     chain_multiplier: row.model.chain_multiplier,
     launch_propensity: row.model.launch_propensity,
     is_watchlist: row.is_watchlist,
+    farm_verdict: row.farm_verdict,
   };
 }
 

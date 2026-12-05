@@ -109,6 +109,13 @@ tbody tr.top1 td:first-child { color: var(--gold); font-weight: 700; }
 .badge.early::before { background: var(--border); }
 .badge.live { color: var(--muted); }
 .badge.live::before { background: var(--negative); }
+.status-stack { display: grid; gap: 4px; }
+.badge.strong { color: var(--accent); }
+.badge.strong::before { background: var(--accent); }
+.badge.fair { color: var(--gold); }
+.badge.fair::before { background: #e8b93e; }
+.badge.thin { color: var(--negative); }
+.badge.thin::before { background: var(--negative); }
 
 .model { margin-top: var(--step-4); padding: var(--step-5); display: grid; gap: var(--step-3); }
 .momentum { margin-top: var(--step-4); padding: var(--step-5); display: grid; gap: var(--step-3); }

@@ -76,6 +76,23 @@
     if (row.age_days < 365) return 45;
     return 30;
   }
+  /** A row's farm verdict, mirroring lib/model.ts exactly: gas from the plan's own figures
+   * ($3 first tx, $8/$4 setup, second action, $2 a week of cadence gas), opportunity cost at
+   * 5% a year on the capital for the hold, break-even over the row's expected value. */
+  function verdictFor(row) {
+    var capital = capitalFor(row);
+    var hold = holdDaysFor(row);
+    var gas = 3 + (capital >= 150 ? 8 : 4) + Math.max(2, Math.round(capital / 25)) + 2 * (hold / 7);
+    var opp = 0.05 * capital * hold / 365;
+    var be = Math.round((gas + opp) * 100) / 100;
+    var share = be / impliedOf(row);
+    var tier = share < 1e-5 ? 'strong' : share < 5e-5 ? 'fair' : 'thin';
+    return { capital_usd: capital, hold_days: hold, gas_usd: Math.round(gas * 100) / 100, opportunity_usd: Math.round(opp * 100) / 100, break_even_usd: be, break_even_share: share, tier: tier };
+  }
+  function verdictBadge(row) {
+    var v = verdictFor(row);
+    return $('span', { className: 'badge ' + v.tier, text: v.tier === 'strong' ? 'Strong farm' : v.tier === 'fair' ? 'Fair farm' : 'Thin farm' });
+  }
   function actionFor(row, capital, chain) {
     var c = (row.category || '').toLowerCase();
     var name = row.name;
@@ -297,7 +314,10 @@
       impliedCell.appendChild(impliedWrap);
       tr.appendChild(impliedCell);
       var status = $('td');
-      status.appendChild(badge(row));
+      var stack = $('div', { className: 'status-stack' });
+      stack.appendChild(badge(row));
+      stack.appendChild(verdictBadge(row));
+      status.appendChild(stack);
       tr.appendChild(status);
       tr.addEventListener('click', function () { openDetail(row.slug); });
       tr.addEventListener('keydown', function (e) {
@@ -650,6 +670,27 @@
     value.appendChild($('p', { className: 'sub', text: check }));
     value.appendChild($('p', { className: 'sub', text: 'Rank #' + row.rank + ' of ' + DATA.board_size + ' by expected value. ' + (row.is_watchlist ? 'On the watchlist.' : 'An early find: it qualifies under the watchlist\u2019s own rules but sits below the $50M TVL floor.') }));
     detail.appendChild(value);
+
+    var verdict = $('section', { className: 'detail-section', 'aria-labelledby': 'verdict-title' });
+    verdict.appendChild($('h3', { id: 'verdict-title', text: 'Farm verdict' }));
+    var v = verdictFor(row);
+    var vEq = $('div', { className: 'equation' });
+    [['Capital', '$' + v.capital_usd], ['Hold', v.hold_days + ' days'], ['Gas', '$' + v.gas_usd.toFixed(2)], ['Opportunity cost (5% a year)', '$' + v.opportunity_usd.toFixed(2)], ['Break-even airdrop', '$' + v.break_even_usd.toFixed(2)], ['Share of expected value', (v.break_even_share * 100).toFixed(4) + '%'], ['Verdict', v.tier === 'strong' ? 'Strong' : v.tier === 'fair' ? 'Fair' : 'Thin']].forEach(function (pair) {
+      var line = $('div');
+      line.appendChild($('span', { text: pair[0] }));
+      line.appendChild($('b', { text: pair[1] }));
+      vEq.appendChild(line);
+    });
+    verdict.appendChild(vEq);
+    verdict.appendChild($('p', { className: 'sub', text: 'This farm costs about $' + v.break_even_usd.toFixed(2) + ' \u2014 $' + v.gas_usd.toFixed(2) + ' of gas from the plan\u2019s own figures plus $' + v.opportunity_usd.toFixed(2) + ' of forgone yield at 5% a year on a $' + v.capital_usd + ' position held ' + v.hold_days + ' days. It breaks even if your airdrop reaches $' + v.break_even_usd.toFixed(2) + ', which is ' + (v.break_even_share * 100).toFixed(4) + '% of this protocol\u2019s ' + formatUSD(row.implied_value_usd) + ' expected value.' }));
+    var maxShare = 0;
+    DATA.rows.forEach(function (r) { var s = verdictFor(r).break_even_share; if (s > maxShare) maxShare = s; });
+    verdict.appendChild($('p', { className: 'sub', text: 'Strong means the break-even is under 1 in 100,000 of the expected value; fair under 1 in 20,000; thin above that. Every farm on this board breaks even on under ' + (maxShare * 100).toFixed(4) + '% of its expected value, so the verdict is relative within the board \u2014 it mostly restates the ranking, and what it adds is the dollar cost of this farm. Whether a $' + v.capital_usd + ' position earns that share depends on how the airdrop is split, which the snapshot cannot say.' }));
+    var vCheck = v.break_even_usd === row.farm_verdict.break_even_usd && v.tier === row.farm_verdict.tier && v.break_even_share === row.farm_verdict.break_even_share
+      ? 'The page recomputes this verdict from the row, which matches the board.'
+      : 'The page recomputes a different verdict from the board\u2019s.';
+    verdict.appendChild($('p', { className: 'sub', text: vCheck }));
+    detail.appendChild(verdict);
 
     var plan = $('section', { className: 'detail-section', 'aria-labelledby': 'plan-title' });
     plan.appendChild($('h3', { id: 'plan-title', text: 'Farm plan' }));
