@@ -52,6 +52,12 @@
     return y + 'y' + (m > 0 ? ' ' + m + 'mo' : '');
   }
   function formatMultiple(value) { return value.toFixed(3) + 'x'; }
+  /** A break-even share as a percent: up to 6 decimals, trailing zeros stripped, so the
+   * smallest shares (0.000026%) do not round to a misleading 0.0000%. */
+  function formatSharePct(share) {
+    var s = (share * 100).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+    return s + '%';
+  }
 
   // --- the model, as the dashboard explains and re-derives it ----------------
   function impliedOf(row) {
@@ -675,17 +681,17 @@
     verdict.appendChild($('h3', { id: 'verdict-title', text: 'Farm verdict' }));
     var v = verdictFor(row);
     var vEq = $('div', { className: 'equation' });
-    [['Capital', '$' + v.capital_usd], ['Hold', v.hold_days + ' days'], ['Gas', '$' + v.gas_usd.toFixed(2)], ['Opportunity cost (5% a year)', '$' + v.opportunity_usd.toFixed(2)], ['Break-even airdrop', '$' + v.break_even_usd.toFixed(2)], ['Share of expected value', (v.break_even_share * 100).toFixed(4) + '%'], ['Verdict', v.tier === 'strong' ? 'Strong' : v.tier === 'fair' ? 'Fair' : 'Thin']].forEach(function (pair) {
+    [['Capital', '$' + v.capital_usd], ['Hold', v.hold_days + ' days'], ['Gas', '$' + v.gas_usd.toFixed(2)], ['Opportunity cost (5% a year)', '$' + v.opportunity_usd.toFixed(2)], ['Break-even airdrop', '$' + v.break_even_usd.toFixed(2)], ['Share of expected value', formatSharePct(v.break_even_share)], ['Verdict', v.tier === 'strong' ? 'Strong' : v.tier === 'fair' ? 'Fair' : 'Thin']].forEach(function (pair) {
       var line = $('div');
       line.appendChild($('span', { text: pair[0] }));
       line.appendChild($('b', { text: pair[1] }));
       vEq.appendChild(line);
     });
     verdict.appendChild(vEq);
-    verdict.appendChild($('p', { className: 'sub', text: 'This farm costs about $' + v.break_even_usd.toFixed(2) + ' \u2014 $' + v.gas_usd.toFixed(2) + ' of gas from the plan\u2019s own figures plus $' + v.opportunity_usd.toFixed(2) + ' of forgone yield at 5% a year on a $' + v.capital_usd + ' position held ' + v.hold_days + ' days. It breaks even if your airdrop reaches $' + v.break_even_usd.toFixed(2) + ', which is ' + (v.break_even_share * 100).toFixed(4) + '% of this protocol\u2019s ' + formatUSD(row.implied_value_usd) + ' expected value.' }));
+    verdict.appendChild($('p', { className: 'sub', text: 'This farm costs about $' + v.break_even_usd.toFixed(2) + ' \u2014 $' + v.gas_usd.toFixed(2) + ' of gas from the plan\u2019s own figures plus $' + v.opportunity_usd.toFixed(2) + ' of forgone yield at 5% a year on a $' + v.capital_usd + ' position held ' + v.hold_days + ' days. It breaks even if your airdrop reaches $' + v.break_even_usd.toFixed(2) + ', which is ' + formatSharePct(v.break_even_share) + ' of this protocol\u2019s ' + formatUSD(row.implied_value_usd) + ' expected value.' }));
     var maxShare = 0;
     DATA.rows.forEach(function (r) { var s = verdictFor(r).break_even_share; if (s > maxShare) maxShare = s; });
-    verdict.appendChild($('p', { className: 'sub', text: 'Strong means the break-even is under 1 in 100,000 of the expected value; fair under 1 in 20,000; thin above that. Every farm on this board breaks even on under ' + (maxShare * 100).toFixed(4) + '% of its expected value, so the verdict is relative within the board \u2014 it mostly restates the ranking, and what it adds is the dollar cost of this farm. Whether a $' + v.capital_usd + ' position earns that share depends on how the airdrop is split, which the snapshot cannot say.' }));
+    verdict.appendChild($('p', { className: 'sub', text: 'Strong means the break-even is under 1 in 100,000 of the expected value; fair under 1 in 20,000; thin above that. Every farm on this board breaks even on under ' + formatSharePct(maxShare) + ' of its expected value, so the verdict is relative within the board \u2014 it mostly restates the ranking, and what it adds is the dollar cost of this farm. Whether a $' + v.capital_usd + ' position earns that share depends on how the airdrop is split, which the snapshot cannot say.' }));
     var vCheck = v.break_even_usd === row.farm_verdict.break_even_usd && v.tier === row.farm_verdict.tier && v.break_even_share === row.farm_verdict.break_even_share
       ? 'The page recomputes this verdict from the row, which matches the board.'
       : 'The page recomputes a different verdict from the board\u2019s.';
