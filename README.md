@@ -7,8 +7,9 @@
 A token launch radar for the [make.fun bounty](https://make.fun/bounty/token-radar-01)
 "Build the best token launch radar". It reads a sealed DefiLlama snapshot
 (758 protocols, 40 on the watchlist), ranks every pre-token protocol by the
-implied value its TVL would carry at the market's own multiple for its
-category, and hands in a static dashboard with a farm plan for each one.
+expected value of a launch — the value its TVL would carry at the market's
+own multiple for its category, times how often that kind of protocol
+launches — and hands in a static dashboard with a farm plan for each one.
 
 ## The board
 
@@ -16,9 +17,9 @@ category, and hands in a static dashboard with a farm plan for each one.
   that qualify under the watchlist's own rules below the $50M TVL floor.
   Live-token protocols (24) are set aside on their own tab, priced by the
   market, never by the model.
-- **Implied value** follows only from the snapshot's own figures:
+- **Expected value** follows only from the snapshot's own figures:
 
-  `implied = TVL x category multiple x growth x maturity x breadth`
+  `expected = TVL x category multiple x growth x maturity x breadth x launch propensity`
 
   - *category multiple*: the median market-cap / TVL ratio of the
     live-token protocols in the category, winsorized at 3.0x, shrunk toward
@@ -27,10 +28,17 @@ category, and hands in a static dashboard with a farm plan for each one.
   - *growth*: `1 + clamp(change_7d, -50, 100) / 100 x 0.5`
   - *maturity*: `0.6 + min(age_days, 1095) / 1095 x 0.4` (age unknown: 365)
   - *breadth*: `1 + 0.01 x min(chains, 8)`
+  - *launch propensity*: the share of comparable protocols in the category
+    that have launched — live protocols over live plus rankable pre-token
+    ones — shrunk toward the global share (0.315) with a prior of 8.
+    Categories that can never reach the board (Bridge, Liquid Staking, CEX
+    and the rest) are left out of the pool, so their 1.0 rates do not
+    inflate the global share. The board shows both numbers: the conditional
+    value if the token launches, and the expected value the rank uses.
 
   No protocol name is ever special-cased: the same function scores every
-  row, and the category multiples are computed from the snapshot at run
-  time.
+  row, and the category multiples and launch propensities are computed from
+  the snapshot at run time.
 - **Farm plans**: nine steps per protocol, generated from its own record
   (category, chains, TVL, age, 7-day change) — a risk check decided before
   the deposit (a TVL that fell more than 10% in a week earns a check that
@@ -61,15 +69,54 @@ not a TVL table with a coat of paint: against a board ordered by TVL
 alone, the category multiple moves 130 of the 198 rows by 10 or more
 places (78 by 20 or more).
 
+## What changed in v4 (model radar-3)
+
+- **The board now ranks by expected value, not by the conditional value.**
+  The conditional value is the old implied value, unchanged; the rank uses
+  it times the category's launch propensity. Against the v3 board, 140 of
+  the 198 rows move by 10 or more places (74 by 20 or more); the top 3 are
+  unchanged (Steakhouse Financial, Sentora Curator, Gauntlet — their TVL
+  is so large that even a 0.082 propensity leaves them on top, at $100M,
+  $93M and $60M of expected value). The biggest falls are the Risk
+  Curators: 34 of the 35 comparable protocols in the category have no
+  token (the one live one is Api3, whose 2.975x ratio also sets the
+  category's multiple), so their propensity is 0.082 and the category's
+  median rank falls from 73 to 134.
+- **The propensity was validated, and the age-bucket version was rejected.**
+  Split-half by slug hash, the category-only rate predicts which protocols
+  have launched with an out-of-sample AUC of 0.62–0.66 on the cleaned pool
+  (board categories only; the uncleaned 0.73 was inflated by categories
+  whose pre-token members can never launch). The age-bucket rate scores
+  0.85, but it is a cumulative share, not a hazard: a protocol tracked for
+  three years without launching sits in the high-rate bucket precisely
+  because most protocols tracked that long have launched, while the ones
+  still waiting are the survivors, the least likely to launch next — and
+  the unknown-age bucket is a data artifact (38 of 45 are live). Using it
+  would pay the stalest protocols the most, so age stays out of the
+  propensity and enters the model once, as maturity. The category rate
+  survives age stratification (within-age-band AUC 0.65–0.81), though it
+  correlates 0.897 with the category's mean age, so it partly reflects age
+  and is shrunk hard toward the global share.
+- **A fitted valuation was tested and rejected (flat multiples stay).** A
+  ridge fit of log(mcap/TVL) on log TVL, age, chains, 7-day change and
+  shrunk category effects beats the flat category multiples on median
+  out-of-sample error in both splits (1.30 vs 1.58; 1.52 vs 1.61) but
+  loses on the mean in one (1.68 vs 1.64), and its main driver — a log-TVL
+  slope near −1.0 — is a composition artifact: the largest live protocols
+  are exchanges and staking custodians (OKX 0.075x, Lido 0.013x, SSV
+  0.003x) whose TVL is custodied assets, and the fit would crush curator
+  and lending multiples to the 0.05 floor for reasons that do not transfer.
+  The flat multiples stay.
+
 ## The dashboard
 
 A static page, no framework and no network: `dashboard/index.html`,
 `dashboard/app.css` and `dashboard/app.js` read `data.js`, written from the
 same board. It sorts and filters the board, opens a detail view per
-protocol, and recomputes each protocol's implied value and farm plan from
+protocol, and recomputes each protocol's expected value and farm plan from
 its own record, so the page and the board can be checked against each
 other. The model panel shows the derivation: every category's live count,
-median ratio and multiple used.
+median ratio and multiple used, and the launch propensities beside them.
 
 ## Usage
 

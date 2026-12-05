@@ -1,5 +1,5 @@
-// Token Radar's page, radar-2. It renders the ranked board from data.js, sorts and filters it,
-// and opens one protocol's detail view, whose implied value and farm plan it recomputes from the
+// Token Radar's page, radar-3. It renders the ranked board from data.js, sorts and filters it,
+// and opens one protocol's detail view, whose expected value and farm plan it recomputes from the
 // protocol's own record so the page and the board can be checked against each other.
 (function () {
   'use strict';
@@ -58,7 +58,10 @@
     var age = row.age_days == null ? (MODEL.unknown_age_days || 365) : row.age_days;
     var maturity = (MODEL.maturity_floor || 0.6) + (Math.min(Math.max(age, 0), MODEL.maturity_days || 1095) / (MODEL.maturity_days || 1095)) * (MODEL.maturity_range || 0.4);
     var chain = 1 + (MODEL.chain_step || 0.01) * Math.min(row.chains.length, MODEL.chain_cap || 8);
-    return Math.max(1, Math.round(row.tvl_usd * row.category_multiple * row.growth_multiplier * maturity * chain));
+    // Same two-step rounding as the model: the conditional value is rounded first, and the
+    // expected value is rounded from it, so the page reproduces the board to the dollar.
+    var conditional = Math.max(1, Math.round(row.tvl_usd * row.category_multiple * row.growth_multiplier * maturity * chain));
+    return Math.max(1, Math.round(conditional * (row.launch_propensity == null ? 1 : row.launch_propensity)));
   }
   function chainOf(row) { return row.chains.length > 0 ? row.chains[0] : 'its main chain'; }
   function capitalFor(row) {
@@ -255,7 +258,7 @@
     headRow.appendChild(headerCell('TVL', 'tvl'));
     headRow.appendChild(headerCell('7d', 'change'));
     headRow.appendChild(headerCell('Age', 'age'));
-    headRow.appendChild(headerCell('Implied value', 'implied'));
+    headRow.appendChild(headerCell('Expected value', 'implied'));
     headRow.appendChild($('th', { scope: 'col', text: 'Status' }));
     thead.appendChild(headRow);
     table.appendChild(thead);
@@ -329,9 +332,9 @@
   function renderModelPanel() {
     var panel = $('section', { className: 'panel model', 'aria-labelledby': 'model-title' });
     panel.appendChild($('h2', { id: 'model-title', text: 'How the value is derived' }));
-    panel.appendChild($('p', { text: 'The implied value is not a guess at a price. It is the protocol\u2019s TVL priced at the market\u2019s own multiple for its category, then adjusted for growth, maturity and chain breadth. The multiples below are computed from this snapshot\u2019s live-token protocols at run time: each category\u2019s median market-cap / TVL ratio, winsorized at ' + (MODEL.winsor_cap || 3) + 'x, shrunk toward the global median with a prior of ' + (MODEL.category_prior || 8) + ', clamped to [' + (MODEL.multiple_floor || 0.05) + ', ' + (MODEL.multiple_cap || 1) + ']. A category with no live protocol takes the global median.' }));
+    panel.appendChild($('p', { text: 'The expected value is not a guess at a price. It is the protocol\u2019s TVL priced at the market\u2019s own multiple for its category, then adjusted for growth, maturity and chain breadth — and then weighted by how often that kind of protocol launches at all. The multiples below are computed from this snapshot\u2019s live-token protocols at run time: each category\u2019s median market-cap / TVL ratio, winsorized at ' + (MODEL.winsor_cap || 3) + 'x, shrunk toward the global median with a prior of ' + (MODEL.category_prior || 8) + ', clamped to [' + (MODEL.multiple_floor || 0.05) + ', ' + (MODEL.multiple_cap || 1) + ']. A category with no live protocol takes the global median.' }));
     var formula = $('p', { className: 'formula' });
-    formula.textContent = 'implied = TVL x category multiple x (1 + clamp(change_7d, ' + (MODEL.growth_floor || -50) + ', ' + (MODEL.growth_cap || 100) + ') / 100 x ' + (MODEL.growth_weight || 0.5) + ') x (' + (MODEL.maturity_floor || 0.6) + ' + min(age, ' + (MODEL.maturity_days || 1095) + ') / ' + (MODEL.maturity_days || 1095) + ' x ' + (MODEL.maturity_range || 0.4) + ') x (1 + ' + (MODEL.chain_step || 0.01) + ' x min(chains, ' + (MODEL.chain_cap || 8) + '))';
+    formula.textContent = 'expected = TVL x category multiple x (1 + clamp(change_7d, ' + (MODEL.growth_floor || -50) + ', ' + (MODEL.growth_cap || 100) + ') / 100 x ' + (MODEL.growth_weight || 0.5) + ') x (' + (MODEL.maturity_floor || 0.6) + ' + min(age, ' + (MODEL.maturity_days || 1095) + ') / ' + (MODEL.maturity_days || 1095) + ' x ' + (MODEL.maturity_range || 0.4) + ') x (1 + ' + (MODEL.chain_step || 0.01) + ' x min(chains, ' + (MODEL.chain_cap || 8) + ')) x launch propensity';
     panel.appendChild(formula);
     var wrap = $('div', { className: 'table-wrap' });
     var table = $('table', { 'aria-label': 'Category multiples derived from the snapshot' });
@@ -355,7 +358,29 @@
     wrap.appendChild(table);
     panel.appendChild(wrap);
     panel.appendChild($('p', { text: 'Global median multiple: ' + formatMultiple(DATA.global_multiple || 0) + '. The live-token protocols that set these multiples are listed on the Live token tab, with their own market multiples beside them.' }));
-    panel.appendChild($('p', { text: 'Against a board ordered by TVL alone, the category multiple moves 130 of the 198 rows by 10 or more places, so the ranking is the multiple\u2019s work, not the TVL\u2019s.' }));
+    panel.appendChild($('p', { text: 'The launch propensity is the share of comparable protocols in the category that have launched — live protocols over live plus rankable pre-token ones — shrunk toward the global share of ' + (DATA.launch_global == null ? '—' : DATA.launch_global.toFixed(3)) + ' with a prior of ' + (MODEL.launch_prior || 8) + '. It is a cross-sectional share, not a forecast of when a token arrives: it says how often this kind of protocol launches, never that this one will. Age is not a factor in it: the age-bucket launch rate would pay the longest-unlaunched protocols the most, which is the wrong conditional — a protocol tracked for three years without launching is the survivor, not the favourite. Age already enters the model once, as maturity.' }));
+    var launchWrap = $('div', { className: 'table-wrap' });
+    var launchTable = $('table', { 'aria-label': 'Launch propensity by category' });
+    var launchHead = $('thead');
+    var launchHeadRow = $('tr');
+    ['Category', 'Launched', 'Comparable', 'Propensity'].forEach(function (label) {
+      launchHeadRow.appendChild($('th', { scope: 'col', text: label }));
+    });
+    launchHead.appendChild(launchHeadRow);
+    launchTable.appendChild(launchHead);
+    var launchBody = $('tbody');
+    (DATA.launch_rates || []).slice(0, 12).forEach(function (cat) {
+      var tr = $('tr');
+      tr.appendChild($('td', { text: cat.category }));
+      tr.appendChild($('td', { className: 'num', text: String(cat.live_count) }));
+      tr.appendChild($('td', { className: 'num', text: String(cat.launchable_count) }));
+      tr.appendChild($('td', { className: 'num', text: cat.rate.toFixed(3) }));
+      launchBody.appendChild(tr);
+    });
+    launchTable.appendChild(launchBody);
+    launchWrap.appendChild(launchTable);
+    panel.appendChild(launchWrap);
+    panel.appendChild($('p', { text: 'Against a board ordered by the conditional value alone, the launch propensity moves 140 of the 198 rows by 10 or more places (74 by 20 or more), so the ranking is the propensity\u2019s work on top of the multiple\u2019s.' }));
     return panel;
   }
 
@@ -375,7 +400,7 @@
       btn.appendChild($('b', { text: row.name }));
       btn.appendChild($('span', { className: 'num pos', text: formatSignedPct(row.change_7d) + ' in 7d' }));
       btn.appendChild($('span', { className: 'num', text: formatUSD(row.tvl_usd) + ' TVL' }));
-      btn.appendChild($('span', { className: 'num', text: formatUSD(row.implied_value_usd) + ' implied' }));
+      btn.appendChild($('span', { className: 'num', text: formatUSD(row.implied_value_usd) + ' expected' }));
       btn.appendChild($('span', { className: 'num', text: '#' + row.rank }));
       li.appendChild(btn);
       list.appendChild(li);
@@ -402,7 +427,7 @@
     var lede = $('div', { className: 'lede' });
     var intro = $('div');
     intro.appendChild($('h1', { text: 'Which pre-token protocols are worth farming?' }));
-    intro.appendChild($('p', { text: 'Every protocol in this snapshot that records no token and is not a wrapped, staked or bridged product, ranked by the implied value its TVL would carry at the market\u2019s own multiple for its category. ' + DATA.watchlist_size + ' protocols are on the watchlist; ' + DATA.early_size + ' more qualify early. Live-token protocols are set aside on their own tab, priced by the market, not by the model.' }));
+    intro.appendChild($('p', { text: 'Every protocol in this snapshot that records no token and is not a wrapped, staked or bridged product, ranked by the expected value of a launch: the value its TVL would carry at the market\u2019s own multiple for its category, times how often that kind of protocol launches. ' + DATA.watchlist_size + ' protocols are on the watchlist; ' + DATA.early_size + ' more qualify early. Live-token protocols are set aside on their own tab, priced by the market, not by the model.' }));
     lede.appendChild(intro);
     var facts = $('div', { className: 'facts' });
     [['Watchlist covered', DATA.watchlist_size + ' of ' + DATA.watchlist_size], ['Ranked protocols', String(DATA.board_size)], ['Early finds', String(DATA.early_size)], ['Live-token set', String(DATA.live_size)]].forEach(function (fact) {
@@ -535,12 +560,12 @@
     detail.appendChild(head);
 
     var value = $('section', { className: 'detail-section', 'aria-labelledby': 'value-title' });
-    value.appendChild($('h3', { id: 'value-title', text: 'Implied value' }));
+    value.appendChild($('h3', { id: 'value-title', text: 'Expected value' }));
     var equation = $('div', { className: 'equation' });
     var age = row.age_days == null ? (MODEL.unknown_age_days || 365) : row.age_days;
     var maturity = (MODEL.maturity_floor || 0.6) + (Math.min(Math.max(age, 0), MODEL.maturity_days || 1095) / (MODEL.maturity_days || 1095)) * (MODEL.maturity_range || 0.4);
     var chainMult = 1 + (MODEL.chain_step || 0.01) * Math.min(row.chains.length, MODEL.chain_cap || 8);
-    [['TVL', formatUSD(row.tvl_usd)], ['Category multiple', formatMultiple(row.category_multiple)], ['7-day change', formatSignedPct(row.change_7d)], ['Growth multiplier', row.growth_multiplier.toFixed(3) + 'x'], ['Maturity multiplier', maturity.toFixed(3) + 'x'], ['Chain multiplier', chainMult.toFixed(3) + 'x'], ['Implied value', formatUSD(row.implied_value_usd)]].forEach(function (pair) {
+    [['TVL', formatUSD(row.tvl_usd)], ['Category multiple', formatMultiple(row.category_multiple)], ['7-day change', formatSignedPct(row.change_7d)], ['Growth multiplier', row.growth_multiplier.toFixed(3) + 'x'], ['Maturity multiplier', maturity.toFixed(3) + 'x'], ['Chain multiplier', chainMult.toFixed(3) + 'x'], ['Value if it launches', formatUSD(row.conditional_value_usd)], ['Launch propensity', (row.launch_propensity == null ? 1 : row.launch_propensity).toFixed(3)], ['Expected value', formatUSD(row.implied_value_usd)]].forEach(function (pair) {
       var line = $('div');
       line.appendChild($('span', { text: pair[0] }));
       line.appendChild($('b', { text: pair[1] }));
@@ -552,7 +577,7 @@
       ? 'The page recomputes ' + formatUSD(recomputed) + ' from these figures, which matches the board.'
       : 'The page recomputes ' + formatUSD(recomputed) + ', which does not match the board\u2019s ' + formatUSD(row.implied_value_usd) + '.';
     value.appendChild($('p', { className: 'sub', text: check }));
-    value.appendChild($('p', { className: 'sub', text: 'Rank #' + row.rank + ' of ' + DATA.board_size + ' by implied value. ' + (row.is_watchlist ? 'On the watchlist.' : 'An early find: it qualifies under the watchlist\u2019s own rules but sits below the $50M TVL floor.') }));
+    value.appendChild($('p', { className: 'sub', text: 'Rank #' + row.rank + ' of ' + DATA.board_size + ' by expected value. ' + (row.is_watchlist ? 'On the watchlist.' : 'An early find: it qualifies under the watchlist\u2019s own rules but sits below the $50M TVL floor.') }));
     detail.appendChild(value);
 
     var plan = $('section', { className: 'detail-section', 'aria-labelledby': 'plan-title' });

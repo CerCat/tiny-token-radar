@@ -1,4 +1,4 @@
-// The token radar's model, radar-2: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every protocol that could plausibly launch a token: the snapshot's watchlist is
 // the floor, and the early radar adds every other pre-token protocol that passes the watchlist's own
@@ -6,7 +6,26 @@
 // Live-token protocols are kept apart and shown with the market's own values, never mixed into the
 // ranked board.
 //
-// Implied value follows only from the snapshot's own figures, in four factors:
+// The board ranks by EXPECTED value: the value if the token launches, times the launch
+// propensity — the share of comparable protocols in the category that have launched, computed
+// from the snapshot at run time and shrunk toward the global rate. A launch is worth more in
+// expectation where launches actually happen: a category in which 1 of 35 comparable protocols
+// has a token (Risk Curators) is not the same bet as one in which 15 of 31 have one (Lending),
+// even at the same TVL. The propensity is a cross-sectional share, not a forecast of when a
+// token arrives: it says how often this kind of protocol launches, never that this one will,
+// and it is shown beside the conditional value so the reader can see both numbers.
+//
+// Age is deliberately NOT a factor in the propensity, although the age-bucket launch rate looks
+// strong at first (out-of-sample AUC 0.85): it is a cumulative share, not a hazard. A protocol
+// tracked for three years without launching is in the high-rate bucket precisely because most
+// protocols tracked that long HAVE launched — but the ones still waiting are the survivors, the
+// least likely to launch next. Using the age-bucket rate would pay the stalest protocols the
+// most. Age already enters the model once, as maturity. The category rate survives age
+// stratification (within-age-band AUC 0.65–0.81), and the cleaned split-half AUC is 0.62–0.66,
+// a real but modest signal — so the propensity is shrunk hard toward the global rate with the
+// same prior strength (8) as the category multiple.
+//
+// The conditional value follows only from the snapshot's own figures, in four factors:
 //
 //   category  = the market's own pricing of the protocol's category: the median market-cap / TVL
 //               ratio of the live-token protocols in that category, shrunk toward the global median
@@ -16,10 +35,12 @@
 //   growth    = 1 + clamp(change_7d, -50, 100) / 100 x 0.5
 //   maturity  = 0.6 + min(age_days, 1095) / 1095 x 0.4   (age_days unknown: 365)
 //   breadth   = 1 + 0.01 x min(chains, 8)
-//   implied   = max(1, round(tvl_usd x category x growth x maturity x breadth))
+//   conditional = max(1, round(tvl_usd x category x growth x maturity x breadth))
+//   expected  = max(1, round(conditional x launch_propensity))
 //
 // No protocol name is ever special-cased: the same function scores every row, and the category
-// multiples are computed from the snapshot at run time, not written in by hand.
+// multiples and launch propensities are computed from the snapshot at run time, not written in
+// by hand.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -59,6 +80,7 @@ export interface ModelConstants {
   multiple_cap: number;
   chain_step: number;
   chain_cap: number;
+  launch_prior: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -75,10 +97,11 @@ export const MODEL: ModelConstants = {
   multiple_cap: 1.0,
   chain_step: 0.01,
   chain_cap: 8,
+  launch_prior: 8,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -106,6 +129,7 @@ export interface BoardRow {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
+  conditional_value_usd: number;
   is_watchlist: boolean;
   model: {
     category_multiple: number;
@@ -113,6 +137,7 @@ export interface BoardRow {
     growth_multiplier: number;
     maturity_multiplier: number;
     chain_multiplier: number;
+    launch_propensity: number;
     age_days: number | null;
   };
   farm_steps: string[];
@@ -131,10 +156,12 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
+  conditional_value_usd: number;
   category_multiple: number;
   growth_multiplier: number;
   maturity_multiplier: number;
   chain_multiplier: number;
+  launch_propensity: number;
   is_watchlist: boolean;
 }
 
@@ -157,6 +184,14 @@ export interface CategoryMultiple {
   multiple: number;
 }
 
+/** One category's launch propensity, as the dashboard's model table shows it. */
+export interface LaunchRate {
+  category: string;
+  live_count: number;
+  launchable_count: number;
+  rate: number;
+}
+
 /** Everything the dashboard needs: the board, the live set, and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -170,6 +205,8 @@ export interface RadarData {
   live_size: number;
   global_multiple: number;
   category_multiples: CategoryMultiple[];
+  launch_global: number;
+  launch_rates: LaunchRate[];
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -234,13 +271,13 @@ export function categoryMultiples(snapshot: Snapshot, model: ModelConstants = MO
   return { global: round4(global), byCategory, table };
 }
 
-/** The four multipliers and the implied value one protocol gets under `model`. */
+/** The four multipliers and the conditional value one protocol gets under `model`. */
 export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   model: ModelConstants,
   multiples: { global: number; byCategory: Map<string, number> },
-): { implied: number; categoryMultiple: number; growthPct: number; growthMult: number; maturityMult: number; chainMult: number; age: number | null } {
+): { conditional: number; categoryMultiple: number; growthPct: number; growthMult: number; maturityMult: number; chainMult: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const categoryMultiple = multiples.byCategory.get(protocol.category ?? 'Other') ?? multiples.global;
   const rawGrowth = finite(protocol.change_7d, 0);
@@ -249,8 +286,41 @@ export function impliedValue(
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
   const chainMult = 1 + model.chain_step * Math.min(protocol.chains.length, model.chain_cap);
-  const implied = Math.max(1, Math.round(protocol.tvl_usd * categoryMultiple * growthMult * maturityMult * chainMult));
-  return { implied, categoryMultiple, growthPct, growthMult, maturityMult, chainMult, age };
+  const conditional = Math.max(1, Math.round(protocol.tvl_usd * categoryMultiple * growthMult * maturityMult * chainMult));
+  return { conditional, categoryMultiple, growthPct, growthMult, maturityMult, chainMult, age };
+}
+
+/**
+ * The launch propensities, computed from the snapshot's own launch record: for each category
+ * that holds a rankable protocol, the share of comparable protocols that have launched — live
+ * protocols over live plus rankable pre-token ones — shrunk toward the global share with the
+ * model's prior strength, the same shrinkage the category multiple uses. Categories that can
+ * never reach the board (Bridge, Liquid Staking, CEX and the rest) are left out of the pool
+ * entirely: their pre-token members are not launchable, so counting them would set their
+ * categories' rates to 1.0 and inflate the global rate. A category with no live protocol takes
+ * the global share. The table is returned alongside the propensities so the dashboard can show
+ * the derivation instead of asserting it.
+ */
+export function launchPropensities(snapshot: Snapshot, model: ModelConstants = MODEL): { global: number; byCategory: Map<string, number>; table: LaunchRate[] } {
+  const rankableCats = new Set(snapshot.protocols.filter((p) => isRankable(p)).map((p) => p.category ?? 'Other'));
+  const pool = snapshot.protocols.filter((p) => rankableCats.has(p.category ?? 'Other') && (p.mcap_usd !== null || isRankable(p)));
+  const global = pool.length > 0 ? pool.filter((p) => p.mcap_usd !== null).length / pool.length : 0.25;
+  const byCat = new Map<string, { live: number; n: number }>();
+  for (const p of pool) {
+    const cat = p.category ?? 'Other';
+    const g = byCat.get(cat) ?? { live: 0, n: 0 };
+    g.n++;
+    if (p.mcap_usd !== null) g.live++;
+    byCat.set(cat, g);
+  }
+  const byCategory = new Map<string, number>();
+  const table: LaunchRate[] = [];
+  for (const [cat, g] of [...byCat.entries()].sort((a, b) => b[1].n - a[1].n || (a[0] < b[0] ? -1 : 1))) {
+    const rate = (g.live + model.launch_prior * global) / (g.n + model.launch_prior);
+    byCategory.set(cat, rate);
+    table.push({ category: cat, live_count: g.live, launchable_count: g.n, rate: round4(rate) });
+  }
+  return { global: round4(global), byCategory, table };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -287,16 +357,20 @@ function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
   return new Map(protocols.map((p) => [p.slug, p]));
 }
 
-/** The protocols the board ranks, strongest first, with ranks 1..n. */
+/** The protocols the board ranks, strongest first, with ranks 1..n. Ranked by expected value:
+ * the conditional value times the category's launch propensity. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const multiples = categoryMultiples(snapshot, model);
+  const launch = launchPropensities(snapshot, model);
   const watchlist = new Set(snapshot.watchlist);
   const chosen = snapshot.protocols.filter((p) => isRankable(p));
   const scored = chosen.map((p) => {
     const v = impliedValue(p, snapshot.as_of, model, multiples);
-    return { p, ...v };
+    const propensity = launch.byCategory.get(p.category ?? 'Other') ?? launch.global;
+    const expected = Math.max(1, Math.round(v.conditional * propensity));
+    return { p, ...v, propensity, expected };
   });
-  scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
+  scored.sort((a, b) => b.expected - a.expected || b.conditional - a.conditional || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
     rank: i + 1,
     slug: s.p.slug,
@@ -311,7 +385,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     symbol: s.p.symbol,
     token_status: 'pre-token',
     age_days: s.age,
-    implied_value_usd: s.implied,
+    implied_value_usd: s.expected,
+    conditional_value_usd: s.conditional,
     is_watchlist: watchlist.has(s.p.slug),
     model: {
       // Full precision, not rounded: the dashboard recomputes the implied value from these
@@ -321,6 +396,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       growth_multiplier: s.growthMult,
       maturity_multiplier: s.maturityMult,
       chain_multiplier: s.chainMult,
+      launch_propensity: s.propensity,
       age_days: s.age,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
@@ -597,10 +673,12 @@ export function radarRow(row: BoardRow): RadarRow {
     listed_at: row.listed_at,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
+    conditional_value_usd: row.conditional_value_usd,
     category_multiple: row.model.category_multiple,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     chain_multiplier: row.model.chain_multiplier,
+    launch_propensity: row.model.launch_propensity,
     is_watchlist: row.is_watchlist,
   };
 }
@@ -610,6 +688,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const board = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
   const multiples = categoryMultiples(snapshot, model);
+  const launch = launchPropensities(snapshot, model);
   const early = board.filter((r) => !r.is_watchlist).length;
   const radar: RadarData = {
     as_of: snapshot.as_of,
@@ -623,6 +702,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     live_size: live.length,
     global_multiple: multiples.global,
     category_multiples: multiples.table,
+    launch_global: launch.global,
+    launch_rates: launch.table,
     rows: board.map(radarRow),
     live,
   };
