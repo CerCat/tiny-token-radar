@@ -58,6 +58,11 @@
     var s = (share * 100).toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
     return s + '%';
   }
+  /** A pro-rata ratio as a multiple: up to 3 decimals, trailing zeros stripped. */
+  function formatRatio(ratio) {
+    var s = ratio.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+    return s + '×';
+  }
 
   // --- the model, as the dashboard explains and re-derives it ----------------
   function impliedOf(row) {
@@ -84,7 +89,10 @@
   }
   /** A row's farm verdict, mirroring lib/model.ts exactly: gas from the plan's own figures
    * ($3 first tx, $8/$4 setup, second action, $2 a week of cadence gas), opportunity cost at
-   * 5% a year on the capital for the hold, break-even over the row's expected value. */
+   * 5% a year on the capital for the hold, break-even over the row's expected value. The
+   * pro-rata check beside it uses the same position: the farmer's share of the protocol's
+   * TVL, over the break-even share — the fraction of the break-even a purely pro-rata split
+   * of the airdrop would cover. */
   function verdictFor(row) {
     var capital = capitalFor(row);
     var hold = holdDaysFor(row);
@@ -93,7 +101,9 @@
     var be = Math.round((gas + opp) * 100) / 100;
     var share = be / impliedOf(row);
     var tier = share < 1e-5 ? 'strong' : share < 5e-5 ? 'fair' : 'thin';
-    return { capital_usd: capital, hold_days: hold, gas_usd: Math.round(gas * 100) / 100, opportunity_usd: Math.round(opp * 100) / 100, break_even_usd: be, break_even_share: share, tier: tier };
+    var tvlShare = capital / row.tvl_usd;
+    var prorata = tvlShare / share;
+    return { capital_usd: capital, hold_days: hold, gas_usd: Math.round(gas * 100) / 100, opportunity_usd: Math.round(opp * 100) / 100, break_even_usd: be, break_even_share: share, tier: tier, tvl_share: tvlShare, prorata_ratio: prorata };
   }
   function verdictBadge(row) {
     var v = verdictFor(row);
@@ -681,7 +691,7 @@
     verdict.appendChild($('h3', { id: 'verdict-title', text: 'Farm verdict' }));
     var v = verdictFor(row);
     var vEq = $('div', { className: 'equation' });
-    [['Capital', '$' + v.capital_usd], ['Hold', v.hold_days + ' days'], ['Gas', '$' + v.gas_usd.toFixed(2)], ['Opportunity cost (5% a year)', '$' + v.opportunity_usd.toFixed(2)], ['Break-even airdrop', '$' + v.break_even_usd.toFixed(2)], ['Share of expected value', formatSharePct(v.break_even_share)], ['Verdict', v.tier === 'strong' ? 'Strong' : v.tier === 'fair' ? 'Fair' : 'Thin']].forEach(function (pair) {
+    [['Capital', '$' + v.capital_usd], ['Hold', v.hold_days + ' days'], ['Gas', '$' + v.gas_usd.toFixed(2)], ['Opportunity cost (5% a year)', '$' + v.opportunity_usd.toFixed(2)], ['Break-even airdrop', '$' + v.break_even_usd.toFixed(2)], ['Share of expected value', formatSharePct(v.break_even_share)], ['Position share of TVL', formatSharePct(v.tvl_share)], ['Pro-rata cover', formatRatio(v.prorata_ratio) + ' of break-even'], ['Verdict', v.tier === 'strong' ? 'Strong' : v.tier === 'fair' ? 'Fair' : 'Thin']].forEach(function (pair) {
       var line = $('div');
       line.appendChild($('span', { text: pair[0] }));
       line.appendChild($('b', { text: pair[1] }));
@@ -692,7 +702,11 @@
     var maxShare = 0;
     DATA.rows.forEach(function (r) { var s = verdictFor(r).break_even_share; if (s > maxShare) maxShare = s; });
     verdict.appendChild($('p', { className: 'sub', text: 'Strong means the break-even is under 1 in 100,000 of the expected value; fair under 1 in 20,000; thin above that. Every farm on this board breaks even on under ' + formatSharePct(maxShare) + ' of its expected value, so the verdict is relative within the board \u2014 it mostly restates the ranking, and what it adds is the dollar cost of this farm. Whether a $' + v.capital_usd + ' position earns that share depends on how the airdrop is split, which the snapshot cannot say.' }));
-    var vCheck = v.break_even_usd === row.farm_verdict.break_even_usd && v.tier === row.farm_verdict.tier && v.break_even_share === row.farm_verdict.break_even_share
+    var ratios = DATA.rows.map(function (r) { return verdictFor(r).prorata_ratio; }).sort(function (a, b) { return a - b; });
+    var bestRatio = ratios.length ? ratios[ratios.length - 1] : 0;
+    var medianRatio = ratios.length ? (ratios.length % 2 === 1 ? ratios[(ratios.length - 1) / 2] : (ratios[ratios.length / 2 - 1] + ratios[ratios.length / 2]) / 2) : 0;
+    verdict.appendChild($('p', { className: 'sub', text: 'Pro-rata check: your $' + v.capital_usd + ' position is ' + formatSharePct(v.tvl_share) + ' of this protocol\u2019s ' + formatUSD(row.tvl_usd) + ' TVL. If the airdrop were split purely by TVL, your share would be worth about $' + (v.prorata_ratio * v.break_even_usd).toFixed(2) + ' \u2014 ' + formatRatio(v.prorata_ratio) + ' of the $' + v.break_even_usd.toFixed(2) + ' break-even. On this board no farm covers break-even pro-rata (best ' + formatRatio(bestRatio) + ', median ' + formatRatio(medianRatio) + '): a farm pays only if the split rewards early users beyond their TVL share \u2014 points, multipliers, or caps that favour small early positions. A pro-rata split is a hypothetical: real airdrops are points-based and sybil-filtered, and the snapshot cannot say how this one will split.' }));
+    var vCheck = v.break_even_usd === row.farm_verdict.break_even_usd && v.tier === row.farm_verdict.tier && v.break_even_share === row.farm_verdict.break_even_share && v.tvl_share === row.farm_verdict.tvl_share && v.prorata_ratio === row.farm_verdict.prorata_ratio
       ? 'The page recomputes this verdict from the row, which matches the board.'
       : 'The page recomputes a different verdict from the board\u2019s.';
     verdict.appendChild($('p', { className: 'sub', text: vCheck }));

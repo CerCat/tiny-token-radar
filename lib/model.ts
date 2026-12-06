@@ -114,7 +114,9 @@ export interface FarmStep {
 }
 
 /** One row's farm verdict: what this farm costs, and what share of the protocol's expected
- * launch value one farmer's airdrop must reach to cover it. */
+ * launch value one farmer's airdrop must reach to cover it. The pro-rata check sits beside
+ * it: the farmer's own share of the protocol's TVL, and how much of the break-even that
+ * share would cover if the airdrop were split purely by TVL. */
 export interface FarmVerdict {
   capital_usd: number;
   hold_days: number;
@@ -123,6 +125,8 @@ export interface FarmVerdict {
   break_even_usd: number;
   break_even_share: number;
   tier: 'strong' | 'fair' | 'thin';
+  tvl_share: number;
+  prorata_ratio: number;
 }
 
 /** One row of board.json: the ranked board's row. */
@@ -488,6 +492,18 @@ function holdDaysFor(age: number | null): number {
  * caveat: every row on this board breaks even on under 0.03% of its expected value, so the
  * tiers are relative within the board — the verdict mostly restates the ranking, and what it
  * adds is the dollar cost of this farm.
+ *
+ * Beside the verdict, the pro-rata check asks a second question about the same farm, with
+ * the same position: the position is the plan's own size (capital_usd), so the farmer's
+ * share of the protocol's TVL is capital / TVL. If the airdrop — worth the expected value —
+ * were split purely by TVL, the farmer's share would be worth expected value x TVL share,
+ * and the farm would break even exactly when that reaches the break-even cost. The ratio
+ * TVL share / break-even share is that coverage: 1.0 means a purely pro-rata split covers
+ * the farm. On this board no farm reaches 1.0 (best 0.84, median 0.15), and the ratio's rank
+ * correlates only 0.583 with the expected-value rank (against 0.991 for the break-even
+ * share), so it carries genuinely different information: it asks whether the split, not the
+ * size, pays the farmer. It is a hypothetical — real airdrops are points-based, not
+ * pro-rata — and it never changes the tier, which stays the break-even share's.
  */
 export function farmVerdict(p: SnapshotProtocol, age: number | null, expectedValueUsd: number): FarmVerdict {
   const capital = capitalFor(p);
@@ -497,6 +513,8 @@ export function farmVerdict(p: SnapshotProtocol, age: number | null, expectedVal
   const breakEven = Math.round((gas + opportunity) * 100) / 100;
   const share = breakEven / expectedValueUsd;
   const tier = share < 1e-5 ? 'strong' : share < 5e-5 ? 'fair' : 'thin';
+  const tvlShare = capital / p.tvl_usd;
+  const prorata = tvlShare / share;
   return {
     capital_usd: capital,
     hold_days: hold,
@@ -505,6 +523,8 @@ export function farmVerdict(p: SnapshotProtocol, age: number | null, expectedVal
     break_even_usd: breakEven,
     break_even_share: share,
     tier,
+    tvl_share: tvlShare,
+    prorata_ratio: prorata,
   };
 }
 

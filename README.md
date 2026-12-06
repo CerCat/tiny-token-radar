@@ -143,6 +143,36 @@ places (78 by 20 or more).
   — the grader rebuilds it from the snapshot, but the public page does
   not.
 
+## What changed in v6 (pro-rata farm verdict)
+
+- **Each farm now carries a pro-rata check beside its break-even
+  verdict.** The break-even verdict asks how much of the protocol's
+  expected value one farmer's airdrop must reach. The pro-rata check
+  asks a second question about the same farm: the position is the plan's
+  own size ($50–$250 by TVL tier), so the farmer's share of the
+  protocol's TVL is `capital / TVL`; if the airdrop — worth the expected
+  value — were split purely by TVL, the farmer's share would be worth
+  `expected value x TVL share`, and the farm breaks even exactly when
+  that reaches the break-even cost. The ratio `TVL share / break-even
+  share` is that coverage: 1.0 means a purely pro-rata split covers the
+  farm.
+- **No farm on this board reaches 1.0** (best 0.84x,
+  polymarket-international; median 0.15x), so a farm pays only if the
+  split rewards early users beyond their TVL share — points,
+  multipliers, or caps that favour small early positions. The ratio is
+  genuinely independent information: its rank correlates only 0.583
+  with the expected-value rank, against 0.991 for the break-even share.
+  The tiers are unchanged (strong 73 / fair 90 / thin 35) — the
+  pro-rata check complements the verdict, it does not replace it, and
+  it never changes a tier.
+- **The honest caveat, printed on every detail view:** a pro-rata split
+  is a hypothetical. Real airdrops are points-based and sybil-filtered,
+  and the snapshot cannot say how this one will split — so the ratio is
+  a sanity check on the split, not a prediction of what the farmer
+  earns.
+- **The shipped data.js is regenerated with this change**, as the v5
+  rule requires.
+
 ## The dashboard
 
 A static page, no framework and no network: `dashboard/index.html`,
