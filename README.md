@@ -131,6 +131,17 @@ places (78 by 20 or more).
   0.991 with the expected-value rank — and what it adds is the dollar
   cost of this farm. Whether a $50–$250 position earns that share
   depends on how the airdrop is split, which the snapshot cannot say.
+- **The shipped data.js is regenerated with every model change (v5).**
+  The dashboard reads data.js, and the copy committed with v4 was still
+  the radar-2 file: the live page ranked by the old conditional value,
+  showed a 1.000 propensity on every row, an empty Ledger tab, a zeroed
+  integrity bar, and opening any detail view threw, because the row
+  carried no farm verdict. The page harness catches this now: run
+  against the fresh build it reports 0 mismatches over 198 rows; run
+  against the stale file it reports 594 problems. Regenerate data.js
+  with `node main.ts` whenever the model changes and commit the result
+  — the grader rebuilds it from the snapshot, but the public page does
+  not.
 
 ## The dashboard
 
