@@ -28,13 +28,16 @@ launches — and hands in a static dashboard with a farm plan for each one.
   - *growth*: `1 + clamp(change_7d, -50, 100) / 100 x 0.5`
   - *maturity*: `0.6 + min(age_days, 1095) / 1095 x 0.4` (age unknown: 365)
   - *breadth*: `1 + 0.01 x min(chains, 8)`
-  - *launch propensity*: the share of comparable protocols in the category
-    that have launched — live protocols over live plus rankable pre-token
-    ones — shrunk toward the global share (0.315) with a prior of 8.
-    Categories that can never reach the board (Bridge, Liquid Staking, CEX
-    and the rest) are left out of the pool, so their 1.0 rates do not
-    inflate the global share. The board shows both numbers: the conditional
-    value if the token launches, and the expected value the rank uses.
+  - *launch propensity*: a fitted probability from a two-feature
+    logistic fit on the snapshot's own launch record: the category's
+    launch rate (live protocols over live plus rankable pre-token ones,
+    shrunk toward the global share (0.315) with a prior of 8) and the
+    protocol's chain count as log(1 + chains). Fitted on this snapshot:
+    intercept −4.67, category 9.44, chains 0.59. Categories that can
+    never reach the board (Bridge, Liquid Staking, CEX and the rest) are
+    left out of the pool, so their 1.0 rates do not inflate the global
+    share. The board shows both numbers: the conditional value if the
+    token launches, and the expected value the rank uses.
 
   No protocol name is ever special-cased: the same function scores every
   row, and the category multiples and launch propensities are computed from
@@ -172,6 +175,46 @@ places (78 by 20 or more).
   earns.
 - **The shipped data.js is regenerated with this change**, as the v5
   rule requires.
+
+## What changed in v7 (model radar-4)
+
+- **The launch propensity is now a two-factor fit, not a category share
+  alone.** The propensity is the fitted probability that a protocol of
+  this kind has launched, from a logistic regression on the snapshot's
+  own launch record with two features: the category's launch rate (the
+  v4 share, shrunk toward the global 0.315 with a prior of 8) and the
+  protocol's chain count as log(1 + chains). The fit is plain gradient
+  descent with a fixed start, fixed iterations and a fixed step, so the
+  same snapshot always fits the same coefficients (intercept −4.67,
+  category 9.44, chains 0.59 on this snapshot). The dashboard's model
+  panel shows the fitted coefficients beside the category table.
+- **The chain count is a real signal, validated the same way the
+  category rate was.** Split-half by slug hash (eight genuinely
+  different splits, both directions each): the category-only rate
+  predicts launch with an out-of-sample AUC of 0.6218 on average
+  (range 0.564–0.676); the two-factor fit scores 0.6463 (+0.0245,
+  wins 7 of 8 splits). The one losing split (−0.053) is the noise the
+  average is taken over. Chains alone predict launch at AUC 0.54–0.59,
+  so the gain is the two signals together, not either one alone.
+- **Empirical-Bayes shrinkage of the category rate was tested the same
+  way and rejected.** A Beta-binomial marginal-likelihood fit for the
+  prior strength gains +0.0012 on average (wins 3 of 8 splits), and its
+  fitted prior swings 4x between halves (kappa 3.8 vs 15.0) — noise,
+  not signal. The fixed prior of 8 stays.
+- **The board moves, so this is a model change, not a display change.**
+  Against the v6 board, 92 of the 198 rows move by 10 or more places
+  (48 by 20 or more); the top 3 are unchanged in name but re-ordered
+  (Steakhouse Financial stays #1 at $97.8M, Gauntlet passes Sentora
+  Curator for #2). The biggest rises are multi-chain protocols the
+  category rate alone underpaid (Steer Protocol #126 → #77, YieldFi
+  #143 → #101); the biggest falls are single-chain protocols it
+  overpaid (Phoenix Perp #78 → #116, GMX Solana #76 → #112). Against a
+  board ordered by the conditional value alone, the propensity now moves
+  158 of the 198 rows by 10 or more places (118 by 20 or more), up
+  from 140 and 74 in v6.
+- **The shipped data.js is regenerated with this change**, as the v5
+  rule requires, and the page harness reports 0 mismatches over 198
+  rows against the fresh build.
 
 ## The dashboard
 

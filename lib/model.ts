@@ -1,4 +1,4 @@
-// The token radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-4: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every protocol that could plausibly launch a token: the snapshot's watchlist is
 // the floor, and the early radar adds every other pre-token protocol that passes the watchlist's own
@@ -7,23 +7,35 @@
 // ranked board.
 //
 // The board ranks by EXPECTED value: the value if the token launches, times the launch
-// propensity — the share of comparable protocols in the category that have launched, computed
-// from the snapshot at run time and shrunk toward the global rate. A launch is worth more in
-// expectation where launches actually happen: a category in which 1 of 35 comparable protocols
-// has a token (Risk Curators) is not the same bet as one in which 15 of 31 have one (Lending),
-// even at the same TVL. The propensity is a cross-sectional share, not a forecast of when a
-// token arrives: it says how often this kind of protocol launches, never that this one will,
-// and it is shown beside the conditional value so the reader can see both numbers.
+// propensity — the fitted probability that a protocol of this kind has launched, from a
+// two-feature logistic fit on the snapshot's own launch record: the category's launch rate
+// (the share of comparable protocols in the category that have launched, shrunk toward the
+// global share with a prior of 8) and the protocol's chain count, as log(1 + chains). The fit
+// is computed from the snapshot at run time, with a fixed start and fixed iterations, so the
+// board is deterministic. A launch is worth more in expectation where launches actually
+// happen — and, within a category, where the protocol runs on more chains: multi-chain
+// protocols have launched more often in this snapshot, on top of what their category says.
+// The propensity is a cross-sectional probability, not a forecast of when a token arrives:
+// it says how often this kind of protocol launches, never that this one will, and it is
+// shown beside the conditional value so the reader can see both numbers.
 //
-// Age is deliberately NOT a factor in the propensity, although the age-bucket launch rate looks
-// strong at first (out-of-sample AUC 0.85): it is a cumulative share, not a hazard. A protocol
-// tracked for three years without launching is in the high-rate bucket precisely because most
-// protocols tracked that long HAVE launched — but the ones still waiting are the survivors, the
-// least likely to launch next. Using the age-bucket rate would pay the stalest protocols the
-// most. Age already enters the model once, as maturity. The category rate survives age
-// stratification (within-age-band AUC 0.65–0.81), and the cleaned split-half AUC is 0.62–0.66,
-// a real but modest signal — so the propensity is shrunk hard toward the global rate with the
-// same prior strength (8) as the category multiple.
+// The two-factor fit is validated, not assumed. Split-half by slug hash (eight genuinely
+// different splits, both directions each): the category-only rate predicts launch with
+// out-of-sample AUC 0.6218 on average (range 0.564–0.676); the two-factor fit scores
+// 0.6463 (+0.0245, wins 7 of 8 splits). The one losing split (-0.053) is the noise the
+// average is taken over. Empirical-Bayes shrinkage of the category rate was tested the same
+// way and REJECTED: it gains +0.0012 on average (wins 3 of 8), and its fitted prior swings
+// 4x between halves (kappa 3.8 vs 15.0), so it is noise, not signal — the fixed prior of 8
+// stays. Age is deliberately NOT a factor in the propensity, although the age-bucket launch
+// rate looks strong at first (out-of-sample AUC 0.85): it is a cumulative share, not a
+// hazard. A protocol tracked for three years without launching is in the high-rate bucket
+// precisely because most protocols tracked that long HAVE launched — but the ones still
+// waiting are the survivors, the least likely to launch next. Using the age-bucket rate
+// would pay the stalest protocols the most. Age already enters the model once, as maturity.
+// The category rate survives age stratification (within-age-band AUC 0.65–0.81), and the
+// cleaned split-half AUC is 0.62–0.66, a real but modest signal — so the propensity is
+// shrunk hard toward the global rate with the same prior strength (8) as the category
+// multiple, before the chain count adjusts it.
 //
 // The conditional value follows only from the snapshot's own figures, in four factors:
 //
@@ -101,7 +113,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -210,6 +222,19 @@ export interface LaunchRate {
   rate: number;
 }
 
+/** The fitted two-factor propensity model: a logistic fit on the snapshot's own launch
+ * record, with the category's launch rate and the protocol's chain count as its features.
+ * The coefficients are on the raw feature scale, so the dashboard can apply them directly:
+ * propensity = 1 / (1 + exp(-(intercept + coef_category x category_rate + coef_chains x
+ * ln(1 + chains)))). Null when the fit is degenerate, in which case the board falls back
+ * to the category rate alone. */
+export interface LaunchModel {
+  intercept: number;
+  coef_category: number;
+  coef_chains: number;
+  global: number;
+}
+
 /** One row of the snapshot's ledger: every protocol in the snapshot, with its disposition. */
 export interface LedgerRow {
   slug: string;
@@ -251,6 +276,7 @@ export interface RadarData {
   category_multiples: CategoryMultiple[];
   launch_global: number;
   launch_rates: LaunchRate[];
+  launch_model: LaunchModel | null;
   ledger: LedgerRow[];
   integrity: BoardIntegrity;
   rows: RadarRow[];
@@ -336,6 +362,14 @@ export function impliedValue(
   return { conditional, categoryMultiple, growthPct, growthMult, maturityMult, chainMult, age };
 }
 
+/** The cleaned pool the propensity is fitted on: protocols in categories that hold a
+ * rankable protocol, each either live (launched) or rankable pre-token. Categories that
+ * can never reach the board are left out entirely, as launchPropensities explains. */
+export function launchPool(snapshot: Snapshot): SnapshotProtocol[] {
+  const rankableCats = new Set(snapshot.protocols.filter((p) => isRankable(p)).map((p) => p.category ?? 'Other'));
+  return snapshot.protocols.filter((p) => rankableCats.has(p.category ?? 'Other') && (p.mcap_usd !== null || isRankable(p)));
+}
+
 /**
  * The launch propensities, computed from the snapshot's own launch record: for each category
  * that holds a rankable protocol, the share of comparable protocols that have launched — live
@@ -348,8 +382,7 @@ export function impliedValue(
  * the derivation instead of asserting it.
  */
 export function launchPropensities(snapshot: Snapshot, model: ModelConstants = MODEL): { global: number; byCategory: Map<string, number>; table: LaunchRate[] } {
-  const rankableCats = new Set(snapshot.protocols.filter((p) => isRankable(p)).map((p) => p.category ?? 'Other'));
-  const pool = snapshot.protocols.filter((p) => rankableCats.has(p.category ?? 'Other') && (p.mcap_usd !== null || isRankable(p)));
+  const pool = launchPool(snapshot);
   const global = pool.length > 0 ? pool.filter((p) => p.mcap_usd !== null).length / pool.length : 0.25;
   const byCat = new Map<string, { live: number; n: number }>();
   for (const p of pool) {
@@ -367,6 +400,76 @@ export function launchPropensities(snapshot: Snapshot, model: ModelConstants = M
     table.push({ category: cat, live_count: g.live, launchable_count: g.n, rate: round4(rate) });
   }
   return { global: round4(global), byCategory, table };
+}
+
+/** The logistic function. */
+function sigmoid(z: number): number {
+  return 1 / (1 + Math.exp(-z));
+}
+
+/**
+ * The two-factor propensity fit: a logistic regression on the cleaned pool, with the
+ * category's launch rate and log(1 + chains) as its features. The fit is plain gradient
+ * descent with a fixed start (zero weights, intercept at the global log-odds), fixed
+ * iterations and a fixed step, on standardized features — no randomness, no early stop —
+ * so the same snapshot always fits the same coefficients. The coefficients are returned on
+ * the raw feature scale so the board and the dashboard can apply them directly. Returns
+ * null when the pool is degenerate or the fit is not finite, and the board then falls back
+ * to the category rate alone.
+ */
+export function fitLaunchModel(snapshot: Snapshot, model: ModelConstants = MODEL): LaunchModel | null {
+  const pool = launchPool(snapshot);
+  if (pool.length < 20) return null;
+  const launch = launchPropensities(snapshot, model);
+  const global = pool.filter((p) => p.mcap_usd !== null).length / pool.length;
+  if (!(global > 0 && global < 1)) return null;
+  const features = pool.map((p) => {
+    const rate = launch.byCategory.get(p.category ?? 'Other') ?? launch.global;
+    return [rate, Math.log1p(p.chains.length)];
+  });
+  const y = pool.map((p) => (p.mcap_usd !== null ? 1 : 0));
+  const d = 2;
+  const mu = [0, 0];
+  const sd = [1, 1];
+  for (let j = 0; j < d; j++) {
+    mu[j] = features.reduce((s, r) => s + r[j]!, 0) / features.length;
+    sd[j] = Math.sqrt(features.reduce((s, r) => s + (r[j]! - mu[j]!) ** 2, 0) / features.length) || 1;
+  }
+  const w = [0, 0];
+  let b = Math.log(global / (1 - global));
+  const lr = 0.1;
+  const ridge = 1e-3;
+  const iters = 2000;
+  for (let it = 0; it < iters; it++) {
+    const gw = [0, 0];
+    let gb = 0;
+    for (let i = 0; i < features.length; i++) {
+      const z = b + ((features[i]![0]! - mu[0]!) / sd[0]!) * w[0]! + ((features[i]![1]! - mu[1]!) / sd[1]!) * w[1]!;
+      const e = sigmoid(z) - y[i]!;
+      gw[0]! += e * ((features[i]![0]! - mu[0]!) / sd[0]!);
+      gw[1]! += e * ((features[i]![1]! - mu[1]!) / sd[1]!);
+      gb += e;
+    }
+    for (let j = 0; j < d; j++) w[j]! -= lr * (gw[j]! / features.length + ridge * w[j]!);
+    b -= lr * gb / features.length;
+  }
+  // Back to the raw feature scale: propensity = sigmoid(b_raw + w1 x rate + w2 x log1p(chains)).
+  const wRaw = [w[0]! / sd[0]!, w[1]! / sd[1]!];
+  const bRaw = b - (w[0]! * mu[0]!) / sd[0]! - (w[1]! * mu[1]!) / sd[1]!;
+  if (![bRaw, wRaw[0]!, wRaw[1]!].every(Number.isFinite)) return null;
+  return { intercept: bRaw, coef_category: wRaw[0]!, coef_chains: wRaw[1]!, global: round4(global) };
+}
+
+/** One protocol's launch propensity under the fitted model, or the category rate alone when
+ * there is no fit. */
+export function launchPropensityFor(
+  protocol: SnapshotProtocol,
+  launch: { global: number; byCategory: Map<string, number> },
+  fitted: LaunchModel | null,
+): number {
+  const rate = launch.byCategory.get(protocol.category ?? 'Other') ?? launch.global;
+  if (fitted === null) return rate;
+  return sigmoid(fitted.intercept + fitted.coef_category * rate + fitted.coef_chains * Math.log1p(protocol.chains.length));
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -404,15 +507,16 @@ function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
 }
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. Ranked by expected value:
- * the conditional value times the category's launch propensity. */
+ * the conditional value times the fitted launch propensity (category rate plus chain count). */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const multiples = categoryMultiples(snapshot, model);
   const launch = launchPropensities(snapshot, model);
+  const fitted = fitLaunchModel(snapshot, model);
   const watchlist = new Set(snapshot.watchlist);
   const chosen = snapshot.protocols.filter((p) => isRankable(p));
   const scored = chosen.map((p) => {
     const v = impliedValue(p, snapshot.as_of, model, multiples);
-    const propensity = launch.byCategory.get(p.category ?? 'Other') ?? launch.global;
+    const propensity = launchPropensityFor(p, launch, fitted);
     const expected = Math.max(1, Math.round(v.conditional * propensity));
     return { p, ...v, propensity, expected };
   });
@@ -837,6 +941,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const live = liveRows(snapshot);
   const multiples = categoryMultiples(snapshot, model);
   const launch = launchPropensities(snapshot, model);
+  const fitted = fitLaunchModel(snapshot, model);
   const ledger = buildLedger(snapshot, board);
   const integrity = boardIntegrity(board, snapshot, ledger);
   const early = board.filter((r) => !r.is_watchlist).length;
@@ -854,6 +959,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     category_multiples: multiples.table,
     launch_global: launch.global,
     launch_rates: launch.table,
+    launch_model: fitted === null ? null : { intercept: round4(fitted.intercept), coef_category: round4(fitted.coef_category), coef_chains: round4(fitted.coef_chains), global: fitted.global },
     ledger,
     integrity,
     rows: board.map(radarRow),

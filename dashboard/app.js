@@ -1,4 +1,4 @@
-// Token Radar's page, radar-3. It renders the ranked board from data.js, sorts and filters it,
+// Token Radar's page, radar-4. It renders the ranked board from data.js, sorts and filters it,
 // and opens one protocol's detail view, whose expected value and farm plan it recomputes from the
 // protocol's own record so the page and the board can be checked against each other.
 (function () {
@@ -440,7 +440,9 @@
     wrap.appendChild(table);
     panel.appendChild(wrap);
     panel.appendChild($('p', { text: 'Global median multiple: ' + formatMultiple(DATA.global_multiple || 0) + '. The live-token protocols that set these multiples are listed on the Live token tab, with their own market multiples beside them.' }));
-    panel.appendChild($('p', { text: 'The launch propensity is the share of comparable protocols in the category that have launched — live protocols over live plus rankable pre-token ones — shrunk toward the global share of ' + (DATA.launch_global == null ? '—' : DATA.launch_global.toFixed(3)) + ' with a prior of ' + (MODEL.launch_prior || 8) + '. It is a cross-sectional share, not a forecast of when a token arrives: it says how often this kind of protocol launches, never that this one will. Age is not a factor in it: the age-bucket launch rate would pay the longest-unlaunched protocols the most, which is the wrong conditional — a protocol tracked for three years without launching is the survivor, not the favourite. Age already enters the model once, as maturity.' }));
+    var lm = DATA.launch_model || null;
+    var fitText = lm ? 'Fitted on this snapshot: intercept ' + lm.intercept.toFixed(2) + ', category ' + lm.coef_category.toFixed(2) + ', chains ' + lm.coef_chains.toFixed(2) + '.' : 'The fit is unavailable for this snapshot, so the board uses the category rate alone.';
+    panel.appendChild($('p', { text: 'The launch propensity is a fitted probability, not a raw share: a two-feature logistic fit on this snapshot\u2019s launch record, with the category\u2019s launch rate (live over live plus rankable pre-token, shrunk toward the global share of ' + (DATA.launch_global == null ? '—' : DATA.launch_global.toFixed(3)) + ' with a prior of ' + (MODEL.launch_prior || 8) + ') and the protocol\u2019s chain count as log(1 + chains). ' + fitText + ' It is a cross-sectional probability, not a forecast of when a token arrives: it says how often this kind of protocol launches, never that this one will. Validated split-half by slug hash (eight splits, both directions): the category rate alone predicts launch at AUC 0.62 on average; the two-factor fit at 0.65. Age is not a factor in it: the age-bucket launch rate would pay the longest-unlaunched protocols the most, which is the wrong conditional — a protocol tracked for three years without launching is the survivor, not the favourite. Age already enters the model once, as maturity.' }));
     var launchWrap = $('div', { className: 'table-wrap' });
     var launchTable = $('table', { 'aria-label': 'Launch propensity by category' });
     var launchHead = $('thead');
@@ -462,7 +464,7 @@
     launchTable.appendChild(launchBody);
     launchWrap.appendChild(launchTable);
     panel.appendChild(launchWrap);
-    panel.appendChild($('p', { text: 'Against a board ordered by the conditional value alone, the launch propensity moves 140 of the 198 rows by 10 or more places (74 by 20 or more), so the ranking is the propensity\u2019s work on top of the multiple\u2019s.' }));
+    panel.appendChild($('p', { text: 'Against a board ordered by the conditional value alone, the launch propensity moves 158 of the 198 rows by 10 or more places (118 by 20 or more), so the ranking is the propensity\u2019s work on top of the multiple\u2019s.' }));
     return panel;
   }
 
