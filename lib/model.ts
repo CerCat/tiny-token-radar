@@ -1,4 +1,4 @@
-// The token radar's model, radar-4: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-5: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every protocol that could plausibly launch a token: the snapshot's watchlist is
 // the floor, and the early radar adds every other pre-token protocol that passes the watchlist's own
@@ -10,32 +10,46 @@
 // propensity — the fitted probability that a protocol of this kind has launched, from a
 // two-feature logistic fit on the snapshot's own launch record: the category's launch rate
 // (the share of comparable protocols in the category that have launched, shrunk toward the
-// global share with a prior of 8) and the protocol's chain count, as log(1 + chains). The fit
-// is computed from the snapshot at run time, with a fixed start and fixed iterations, so the
-// board is deterministic. A launch is worth more in expectation where launches actually
+// global share with a prior of 32 — harder than the category multiple's 8, see below) and
+// the protocol's chain count, as log(1 + chains). The fit is computed from the snapshot at
+// run time, with a fixed start and fixed iterations, so the board is deterministic. A launch is worth more in expectation where launches actually
 // happen — and, within a category, where the protocol runs on more chains: multi-chain
 // protocols have launched more often in this snapshot, on top of what their category says.
 // The propensity is a cross-sectional probability, not a forecast of when a token arrives:
 // it says how often this kind of protocol launches, never that this one will, and it is
 // shown beside the conditional value so the reader can see both numbers.
 //
-// The two-factor fit is validated, not assumed. Split-half by slug hash (eight genuinely
-// different splits, both directions each): the category-only rate predicts launch with
-// out-of-sample AUC 0.6218 on average (range 0.564–0.676); the two-factor fit scores
-// 0.6463 (+0.0245, wins 7 of 8 splits). The one losing split (-0.053) is the noise the
-// average is taken over. Empirical-Bayes shrinkage of the category rate was tested the same
-// way and REJECTED: it gains +0.0012 on average (wins 3 of 8), and its fitted prior swings
-// 4x between halves (kappa 3.8 vs 15.0), so it is noise, not signal — the fixed prior of 8
-// stays. Age is deliberately NOT a factor in the propensity, although the age-bucket launch
-// rate looks strong at first (out-of-sample AUC 0.85): it is a cumulative share, not a
-// hazard. A protocol tracked for three years without launching is in the high-rate bucket
+// The two-factor fit is validated, not assumed. Split-half by slug hash (thirty-two
+// genuinely different splits, both directions each): the category-only rate predicts launch
+// with out-of-sample AUC 0.6213 on average; the v7 fit (prior 8, ridge 0.001) scores
+// 0.6556; the radar-5 fit scores 0.6592, winning 46 of the 64 paired splits. Empirical-Bayes
+// shrinkage of the category rate was tested the same way and REJECTED: it gains +0.0012 on
+// average (wins 3 of 8), and its fitted prior swings 4x between halves (kappa 3.8 vs 15.0),
+// so it is noise, not signal. The prior is instead set by direct out-of-sample AUC: the
+// curve rises monotonically from 8 (0.647 on eight splits) through 16, 32, 64 and 128 and
+// flattens toward 1024 (0.652), but the raw coefficients explode as the rate feature's
+// spread shrinks, so 32 is the knee — it captures most of the gain with presentable
+// coefficients. The mechanism is the small categories: their launch rates rest on a handful
+// of protocols, and the fit's large category coefficient (9.44 at prior 8) turns that noise
+// into propensity. Harder shrinkage stops the fit from overweighting them. The fit is also
+// regularized harder (ridge 0.1 instead of 0.001): out-of-sample log-loss falls from 0.620
+// to 0.593 at essentially no AUC cost, because the lightly-regularized fit is overconfident
+// out of sample. Age is deliberately NOT a factor in the propensity, although the age-bucket
+// launch rate looks strong at first (out-of-sample AUC 0.85): it is a cumulative share, not
+// a hazard. A protocol tracked for three years without launching is in the high-rate bucket
 // precisely because most protocols tracked that long HAVE launched — but the ones still
 // waiting are the survivors, the least likely to launch next. Using the age-bucket rate
-// would pay the stalest protocols the most. Age already enters the model once, as maturity.
+// would pay the stalest protocols the most. The same rejection covers every other face of
+// the exposure artifact tested in v9: the 7-day TVL change (+0.052), continuous log-age
+// (+0.051) and the listed_at-missing indicator (+0.052, wins 16 of 16 splits) — the last
+// marks protocols listed before DefiLlama started recording dates (Oct 2021), i.e. the
+// oldest cohort, 27.5% of live protocols in the pool against 3.5% of rankable ones. All
+// three detect "has existed long enough that most such protocols have launched", not "about
+// to launch next". Age already enters the model once, as maturity.
 // The category rate survives age stratification (within-age-band AUC 0.65–0.81), and the
 // cleaned split-half AUC is 0.62–0.66, a real but modest signal — so the propensity is
-// shrunk hard toward the global rate with the same prior strength (8) as the category
-// multiple, before the chain count adjusts it.
+// shrunk hard toward the global rate (prior 32, harder than the multiple's 8), before the
+// chain count adjusts it.
 //
 // The conditional value follows only from the snapshot's own figures, in four factors:
 //
@@ -109,11 +123,11 @@ export const MODEL: ModelConstants = {
   multiple_cap: 1.0,
   chain_step: 0.01,
   chain_cap: 8,
-  launch_prior: 8,
+  launch_prior: 32,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -411,8 +425,8 @@ function sigmoid(z: number): number {
  * The two-factor propensity fit: a logistic regression on the cleaned pool, with the
  * category's launch rate and log(1 + chains) as its features. The fit is plain gradient
  * descent with a fixed start (zero weights, intercept at the global log-odds), fixed
- * iterations and a fixed step, on standardized features — no randomness, no early stop —
- * so the same snapshot always fits the same coefficients. The coefficients are returned on
+ * iterations and a fixed step, on standardized features, with a ridge of 0.1 — no randomness,
+ * no early stop — so the same snapshot always fits the same coefficients. The coefficients are returned on
  * the raw feature scale so the board and the dashboard can apply them directly. Returns
  * null when the pool is degenerate or the fit is not finite, and the board then falls back
  * to the category rate alone.
@@ -438,7 +452,7 @@ export function fitLaunchModel(snapshot: Snapshot, model: ModelConstants = MODEL
   const w = [0, 0];
   let b = Math.log(global / (1 - global));
   const lr = 0.1;
-  const ridge = 1e-3;
+  const ridge = 0.1;
   const iters = 2000;
   for (let it = 0; it < iters; it++) {
     const gw = [0, 0];
@@ -809,7 +823,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const second = secondActionFor(p, capital, chain, secondChain);
   return [
     {
-      text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
+      text: `Use a fresh wallet that holds only the funds you plan to farm on ${chain}, and keep its seed phrase offline.`,
       cost: 'under $3 of gas for the first transaction',
       time: '5 minutes',
     },

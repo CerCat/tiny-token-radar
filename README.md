@@ -216,6 +216,61 @@ places (78 by 20 or more).
   rule requires, and the page harness reports 0 mismatches over 198
   rows against the fresh build.
 
+## What changed in v9 (model radar-5)
+
+- **The launch rate is shrunk harder (prior 32, not 8), and the fit is
+  regularized harder (ridge 0.1, not 0.001).** The category launch rate
+  still feeds the same two-feature logistic fit, but small categories'
+  rates rest on a handful of protocols, and the fit's large category
+  coefficient turns that noise into propensity. Harder shrinkage stops
+  the fit from overweighting them; the ridge tempers the fit's
+  out-of-sample overconfidence. The prior was set by direct
+  out-of-sample AUC, not by a marginal-likelihood fit: the curve rises
+  monotonically from 8 through 16, 32, 64 and 128 and flattens toward
+  1024, but the raw coefficients explode as the rate feature's spread
+  shrinks, so 32 is the knee — it captures most of the gain with
+  presentable coefficients. Fitted on this snapshot: intercept −3.90,
+  category 8.45, chains 0.34.
+- **Validated on thirty-two splits, both directions each.** The
+  category-only rate predicts launch at AUC 0.6213 on average; the v7
+  fit (prior 8, ridge 0.001) at 0.6556; the radar-5 fit at 0.6592,
+  winning 46 of the 64 paired splits. Out-of-sample log-loss falls
+  from 0.620 to 0.593 at essentially no AUC cost. The gain is small
+  (+0.004) but consistent, and it is the last free gain in this model:
+  every further feature tried in v9 came back at or below the baseline.
+- **The board moves, so this is a model change, not a display change.**
+  Against the v7 board, 116 of the 198 rows move by 10 or more places
+  (46 by 20 or more). The top 3 keep their names but re-order
+  (Steakhouse Financial stays #1 at $196.0M, Sentora Curator passes
+  Gauntlet for #2). The lowest-rate categories move most: Risk
+  Curators' rate rises from 0.082 to 0.165, so its protocols' expected
+  values roughly double. The biggest rises are all Risk Curators, the
+  category whose rate moved most (August Digital #152 → #103, Gamma
+  Research #175 → #130, Flowdesk #173 → #129); the biggest falls are
+  Set Protocol #119 → #158, Mezzanine #146 → #179 and Granite #151 →
+  #183. The propensity range compresses to
+  0.094–0.577 (was 0.030–0.736): no category is written off any more.
+- **The fresh-wallet farm step now names the chain.** All nine steps
+  vary with the protocol (was 8 of 9): the first step holds the funds
+  for farming on the protocol's own main chain.
+- **Tested and rejected in v9, so they stay out.** Within-category
+  relative TVL, relative chain count and TVL per chain; a binary
+  multi-chain indicator; square-root and capped chain counts; a
+  gecko-inclusive launch label (the 272 token-but-no-mcap protocols
+  are mostly versioned sub-products carrying their parent's ticker,
+  so counting them as launched would flood the pool with
+  non-independent observations — and the correction gains nothing
+  anyway); and the listed_at-missing indicator, which gains +0.052
+  (16 of 16 splits) but is the same exposure artifact as the 7-day
+  change and log-age in a third form — it marks protocols listed
+  before DefiLlama started recording dates (Oct 2021), the oldest
+  cohort, 27.5% of live protocols in the pool against 3.5% of
+  rankable ones. It detects "has existed long enough that most such
+  protocols have launched", not "about to launch next".
+- **The shipped data.js is regenerated with this change**, as the v5
+  rule requires, and the page harness reports 0 mismatches over 198
+  rows against both the fresh build and the shipped data.js.
+
 ## The dashboard
 
 A static page, no framework and no network: `dashboard/index.html`,

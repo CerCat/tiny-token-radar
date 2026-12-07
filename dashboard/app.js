@@ -1,4 +1,4 @@
-// Token Radar's page, radar-4. It renders the ranked board from data.js, sorts and filters it,
+// Token Radar's page, radar-5. It renders the ranked board from data.js, sorts and filters it,
 // and opens one protocol's detail view, whose expected value and farm plan it recomputes from the
 // protocol's own record so the page and the board can be checked against each other.
 (function () {
@@ -183,7 +183,7 @@
     var capital = capitalFor(row);
     var hold = holdDaysFor(row);
     var steps = [
-      { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
+      { text: 'Use a fresh wallet that holds only the funds you plan to farm on ' + chain + ', and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
       riskFor(row, chain),
       sizingFor(row, capital),
       { text: actionFor(row, capital, chain), cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up' },
@@ -442,7 +442,7 @@
     panel.appendChild($('p', { text: 'Global median multiple: ' + formatMultiple(DATA.global_multiple || 0) + '. The live-token protocols that set these multiples are listed on the Live token tab, with their own market multiples beside them.' }));
     var lm = DATA.launch_model || null;
     var fitText = lm ? 'Fitted on this snapshot: intercept ' + lm.intercept.toFixed(2) + ', category ' + lm.coef_category.toFixed(2) + ', chains ' + lm.coef_chains.toFixed(2) + '.' : 'The fit is unavailable for this snapshot, so the board uses the category rate alone.';
-    panel.appendChild($('p', { text: 'The launch propensity is a fitted probability, not a raw share: a two-feature logistic fit on this snapshot\u2019s launch record, with the category\u2019s launch rate (live over live plus rankable pre-token, shrunk toward the global share of ' + (DATA.launch_global == null ? '—' : DATA.launch_global.toFixed(3)) + ' with a prior of ' + (MODEL.launch_prior || 8) + ') and the protocol\u2019s chain count as log(1 + chains). ' + fitText + ' It is a cross-sectional probability, not a forecast of when a token arrives: it says how often this kind of protocol launches, never that this one will. Validated split-half by slug hash (eight splits, both directions): the category rate alone predicts launch at AUC 0.62 on average; the two-factor fit at 0.65. Age is not a factor in it: the age-bucket launch rate would pay the longest-unlaunched protocols the most, which is the wrong conditional — a protocol tracked for three years without launching is the survivor, not the favourite. Age already enters the model once, as maturity.' }));
+    panel.appendChild($('p', { text: 'The launch propensity is a fitted probability, not a raw share: a two-feature logistic fit on this snapshot\u2019s launch record, with the category\u2019s launch rate (live over live plus rankable pre-token, shrunk toward the global share of ' + (DATA.launch_global == null ? '—' : DATA.launch_global.toFixed(3)) + ' with a prior of ' + (MODEL.launch_prior || 8) + ') and the protocol\u2019s chain count as log(1 + chains). ' + fitText + ' It is a cross-sectional probability, not a forecast of when a token arrives: it says how often this kind of protocol launches, never that this one will. Validated split-half by slug hash (thirty-two splits, both directions): the category rate alone predicts launch at AUC 0.621 on average; the two-factor fit at 0.659. The fit is regularized (ridge 0.1) and the category rate is shrunk with a prior of 32, harder than the multiple\u2019s 8, because small categories\u2019 rates rest on a handful of protocols. Age is not a factor in it: the age-bucket launch rate would pay the longest-unlaunched protocols the most, which is the wrong conditional — a protocol tracked for three years without launching is the survivor, not the favourite. Age already enters the model once, as maturity.' }));
     var launchWrap = $('div', { className: 'table-wrap' });
     var launchTable = $('table', { 'aria-label': 'Launch propensity by category' });
     var launchHead = $('thead');
