@@ -320,6 +320,63 @@ places (78 by 20 or more).
   v5 rule requires, and the page harness reports 0 mismatches over
   198 rows against both the fresh build and the shipped data.js.
 
+## What changed in v11 (model radar-7)
+
+- **The launch propensity is now a four-feature fit: the chain
+  rate joins it.** Every chain has its own launch rate — the
+  share of comparable protocols on that chain that have launched,
+  shrunk toward the global share with a prior of 32 — and a
+  protocol's feature is the mean of its chains' rates, on the
+  logit scale. This is the venue effect generalized: the Ethereum
+  binary says one venue launches more often; the chain rate says
+  how often each venue launches, so a protocol's mean venue rate
+  carries the same signal for every chain it runs on, not just
+  Ethereum. The chain prior curve is flat from 16 through 64
+  (0.696, 0.696, 0.696 tuning), so 32 is the middle of the
+  plateau. Ridge stays 0.1. Fitted on this snapshot: intercept
+  2.63, category 2.52, chains 0.22, ethereum 0.11, chain rate
+  2.70. The chain rate is now the largest coefficient after the
+  category rate, and it subsumes most of the Ethereum binary
+  (0.28 in v10 down to 0.11) — the venue signal was always there,
+  the binary was only its coarsest form.
+- **Validated on two independent sets of thirty-two splits, both
+  directions each (128 evals), on the same salt sets for every
+  config.** The category-only rate predicts launch at AUC 0.618
+  on average; the radar-5 fit at 0.657 (tuning) / 0.645 (fresh);
+  the radar-6 fit at 0.663 / 0.652; the radar-7 fit at 0.696 /
+  0.692, winning 56 of 64 tuning splits and 61 of 64 fresh
+  splits against radar-6 on AUC (50 of 64 and 56 of 64 on
+  log-loss, 0.577 against 0.591 tuning and 0.581 against 0.597
+  fresh). The gain is the largest single step since the
+  propensity itself (+0.033 tuning, +0.040 fresh on AUC).
+- **It is not an age proxy.** The chain rate's correlation with
+  chain median age is -0.03, and it still predicts launch within
+  age bands (AUC 0.63–0.81, the same range the category rate
+  survives in) — unlike log-age, the 7-day TVL change and the
+  listed_at-missing indicator, which all detect "has existed long
+  enough that most such protocols have launched" rather than
+  "about to launch next". The max-over-chains variant scores
+  about the same (0.695 tuning / 0.689 fresh) but is more
+  prior-sensitive, so the mean is the feature; the
+  category-recent-launch rate and both interaction terms
+  (category × ethereum, ethereum × chains) add nothing.
+- **The board moves a lot, so this is a model change, not a
+  display change.** Against the v10 board, 88 of the 198 rows
+  move by 10 or more places (43 by 20 or more). The top 3 change
+  composition: Steakhouse Financial stays #1 at $155.0M (was
+  $192.3M), Gauntlet passes Sentora Curator for #2 at $110.6M,
+  and Polymarket International enters at #3 at $108.4M. The
+  biggest rises are Binaryx Platform #144 → #85, Antarctic
+  #140 → #89 and Syntetika #176 → #134; the biggest falls are
+  Gamma Research #143 → #189, Firelight #81 → #123 and Manifest
+  Trade #118 → #154. The propensity range widens to 0.029–0.675
+  (was 0.079–0.582), and against a board ordered by the
+  conditional value alone the propensity now moves 134 of the 198
+  rows by 10 or more places (83 by 20 or more).
+- **The shipped data.js is regenerated with this change**, as the
+  v5 rule requires, and the page harness reports 0 mismatches over
+  198 rows against both the fresh build and the shipped data.js.
+
 ## The dashboard
 
 A static page, no framework and no network: `dashboard/index.html`,
