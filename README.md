@@ -271,6 +271,55 @@ places (78 by 20 or more).
   rule requires, and the page harness reports 0 mismatches over 198
   rows against both the fresh build and the shipped data.js.
 
+## What changed in v10 (model radar-6)
+
+- **The launch propensity is now a three-feature fit, and the
+  category rate enters it on the logit scale.** The rate is a
+  probability, so its log-odds is the natural scale for a logistic
+  fit — it linearizes the fit — and the third feature is whether the
+  protocol runs on Ethereum, the venue where most tokens launch.
+  The category rate is shrunk with a prior of 64 (was 32); the
+  prior curve is flat from 32 through 64 to 128, so 64 is the middle
+  of the plateau, not a knife-edge. Ridge stays 0.1. Fitted on this
+  snapshot: intercept 0.74, category 2.61, chains 0.28, ethereum
+  0.28 (an Ethereum protocol's launch odds run about 1.3x a
+  comparable off-Ethereum one).
+- **Validated on two independent sets of thirty-two splits, both
+  directions each (128 evals).** The category-only rate predicts
+  launch at AUC 0.618 on average; the v7 fit at 0.648; the radar-5
+  fit at 0.653 (tuning set) / 0.657 (fresh set); the radar-6 fit at
+  0.659 / 0.665, winning 100 of the 128 paired splits against
+  radar-5 on AUC and 103 of 128 on log-loss (0.592 against 0.594
+  on both sets). The logit scale alone wins on both sets too
+  (+0.002 AUC, paired wins 53/64 and 48/64); the Ethereum binary
+  adds the rest, and it is not an age proxy (median age 423 days
+  on Ethereum against 425 off it) nor a chain-count proxy (the
+  model already controls for log chains, and Ethereum protocols'
+  median of 3 chains against 1 does not explain the gain).
+- **The board moves a little, so this is a model change, not a
+  display change.** Against the v9 board, 12 of the 198 rows move
+  by 10 or more places (none by 20 or more). The top 3 keep their
+  names and order (Steakhouse Financial $192.3M, Sentora Curator
+  $144.2M, Gauntlet $120.7M). The biggest rises are Monolith
+  Market #178 → #164, Solv Strategies #83 → #71 and Abstract
+  #123 → #111; the biggest fall is Gamma Research #130 → #143.
+  The propensity range is 0.079–0.582 (was 0.094–0.577).
+- **Tested and rejected in v10, so they stay out.** Watchlist
+  membership gains +0.063 AUC and wins 64 of 64 splits, but it is
+  a label leak, not a signal: all 40 watchlist protocols are
+  pre-token by construction (0 of 40 have a market cap), so in the
+  pool watchlist membership implies "not launched"
+  definitionally, and on the real board it would push the 40
+  watchlist rows to the bottom for having been selected as
+  pre-token. Prior/ridge re-tuning without new features gains
+  nothing (prior 256, ridge 0.05: +0.003 AUC but log-loss flat);
+  the odds scale for the rate, rate plus rate-squared, the
+  category multiple or category size as a third feature, and a
+  Solana binary all come back at or below the radar-5 baseline.
+- **The shipped data.js is regenerated with this change**, as the
+  v5 rule requires, and the page harness reports 0 mismatches over
+  198 rows against both the fresh build and the shipped data.js.
+
 ## The dashboard
 
 A static page, no framework and no network: `dashboard/index.html`,

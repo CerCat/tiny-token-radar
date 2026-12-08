@@ -1,4 +1,4 @@
-// The token radar's model, radar-5: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-6: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every protocol that could plausibly launch a token: the snapshot's watchlist is
 // the floor, and the early radar adds every other pre-token protocol that passes the watchlist's own
@@ -8,32 +8,35 @@
 //
 // The board ranks by EXPECTED value: the value if the token launches, times the launch
 // propensity — the fitted probability that a protocol of this kind has launched, from a
-// two-feature logistic fit on the snapshot's own launch record: the category's launch rate
+// three-feature logistic fit on the snapshot's own launch record: the category's launch rate
 // (the share of comparable protocols in the category that have launched, shrunk toward the
-// global share with a prior of 32 — harder than the category multiple's 8, see below) and
-// the protocol's chain count, as log(1 + chains). The fit is computed from the snapshot at
+// global share with a prior of 64) entered on the logit scale, the protocol's chain count as
+// log(1 + chains), and whether it runs on Ethereum. The fit is computed from the snapshot at
 // run time, with a fixed start and fixed iterations, so the board is deterministic. A launch is worth more in expectation where launches actually
-// happen — and, within a category, where the protocol runs on more chains: multi-chain
-// protocols have launched more often in this snapshot, on top of what their category says.
+// happen — and, within a category, where the protocol runs on more chains and where it runs on
+// Ethereum, the venue where most tokens launch: multi-chain protocols have launched more often
+// in this snapshot, on top of what their category says, and so have Ethereum protocols, beyond
+// what their chain count already says (Ethereum protocols run on a median of 3 chains against 1
+// for the rest, but the binary still adds signal after the count is controlled for, and it is not
+// an age proxy — median age 423 days on Ethereum against 425 off it).
 // The propensity is a cross-sectional probability, not a forecast of when a token arrives:
 // it says how often this kind of protocol launches, never that this one will, and it is
 // shown beside the conditional value so the reader can see both numbers.
 //
-// The two-factor fit is validated, not assumed. Split-half by slug hash (thirty-two
-// genuinely different splits, both directions each): the category-only rate predicts launch
-// with out-of-sample AUC 0.6213 on average; the v7 fit (prior 8, ridge 0.001) scores
-// 0.6556; the radar-5 fit scores 0.6592, winning 46 of the 64 paired splits. Empirical-Bayes
-// shrinkage of the category rate was tested the same way and REJECTED: it gains +0.0012 on
+// The three-factor fit is validated, not assumed. Split-half by slug hash (thirty-two
+// genuinely different splits, both directions each, on TWO independent salt sets): the category-only rate predicts launch
+// with out-of-sample AUC 0.618 on average; the v7 fit (prior 8, ridge 0.001) scores
+// 0.648; the radar-5 fit scores 0.653; the radar-6 fit scores 0.659 on the tuning set and
+// 0.665 on the fresh confirmation set, winning 100 of the 128 paired splits against radar-5
+// on AUC and 103 of 128 on log-loss (0.592 against 0.594 on both sets). The logit scale is
+// the natural one for a logistic fit — the rate is a probability, so its log-odds linearizes
+// the fit — and it wins on its own too (+0.002 AUC, paired wins 53/64 and 48/64 on the two
+// sets). Empirical-Bayes shrinkage of the category rate was tested the same way and REJECTED: it gains +0.0012 on
 // average (wins 3 of 8), and its fitted prior swings 4x between halves (kappa 3.8 vs 15.0),
 // so it is noise, not signal. The prior is instead set by direct out-of-sample AUC: the
-// curve rises monotonically from 8 (0.647 on eight splits) through 16, 32, 64 and 128 and
-// flattens toward 1024 (0.652), but the raw coefficients explode as the rate feature's
-// spread shrinks, so 32 is the knee — it captures most of the gain with presentable
-// coefficients. The mechanism is the small categories: their launch rates rest on a handful
-// of protocols, and the fit's large category coefficient (9.44 at prior 8) turns that noise
-// into propensity. Harder shrinkage stops the fit from overweighting them. The fit is also
-// regularized harder (ridge 0.1 instead of 0.001): out-of-sample log-loss falls from 0.620
-// to 0.593 at essentially no AUC cost, because the lightly-regularized fit is overconfident
+// curve is flat from 32 through 64 to 128 (0.658, 0.659, 0.659 on the tuning set), so 64 is
+// the middle of the plateau, not a knife-edge. The fit is also
+// regularized (ridge 0.1): out-of-sample log-loss falls from 0.620 (v7) to 0.592, because the lightly-regularized fit is overconfident
 // out of sample. Age is deliberately NOT a factor in the propensity, although the age-bucket
 // launch rate looks strong at first (out-of-sample AUC 0.85): it is a cumulative share, not
 // a hazard. A protocol tracked for three years without launching is in the high-rate bucket
@@ -45,7 +48,12 @@
 // marks protocols listed before DefiLlama started recording dates (Oct 2021), i.e. the
 // oldest cohort, 27.5% of live protocols in the pool against 3.5% of rankable ones. All
 // three detect "has existed long enough that most such protocols have launched", not "about
-// to launch next". Age already enters the model once, as maturity.
+// to launch next". Watchlist membership was tested in v10 and REJECTED on the same grounds,
+// louder: it gains +0.063 AUC and wins 64 of 64 splits, but it is a label leak, not a
+// signal — all 40 watchlist protocols are pre-token by construction (0 of 40 have a market
+// cap), so in the pool watchlist membership implies "not launched" definitionally, and on
+// the real board it would push the 40 watchlist rows — the floor the reader cares most
+// about — to the bottom for having been selected as pre-token. Age already enters the model once, as maturity.
 // The category rate survives age stratification (within-age-band AUC 0.65–0.81), and the
 // cleaned split-half AUC is 0.62–0.66, a real but modest signal — so the propensity is
 // shrunk hard toward the global rate (prior 32, harder than the multiple's 8), before the
@@ -123,11 +131,11 @@ export const MODEL: ModelConstants = {
   multiple_cap: 1.0,
   chain_step: 0.01,
   chain_cap: 8,
-  launch_prior: 32,
+  launch_prior: 64,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-6';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -236,16 +244,18 @@ export interface LaunchRate {
   rate: number;
 }
 
-/** The fitted two-factor propensity model: a logistic fit on the snapshot's own launch
- * record, with the category's launch rate and the protocol's chain count as its features.
+/** The fitted three-factor propensity model: a logistic fit on the snapshot's own launch
+ * record, with the category's launch rate on the logit scale, the protocol's chain count
+ * as log(1 + chains), and whether it runs on Ethereum as its features.
  * The coefficients are on the raw feature scale, so the dashboard can apply them directly:
- * propensity = 1 / (1 + exp(-(intercept + coef_category x category_rate + coef_chains x
- * ln(1 + chains)))). Null when the fit is degenerate, in which case the board falls back
+ * propensity = 1 / (1 + exp(-(intercept + coef_category x logit(category_rate) +
+ * coef_chains x ln(1 + chains) + coef_ethereum x on_ethereum))). Null when the fit is degenerate, in which case the board falls back
  * to the category rate alone. */
 export interface LaunchModel {
   intercept: number;
   coef_category: number;
   coef_chains: number;
+  coef_ethereum: number;
   global: number;
 }
 
@@ -422,8 +432,10 @@ function sigmoid(z: number): number {
 }
 
 /**
- * The two-factor propensity fit: a logistic regression on the cleaned pool, with the
- * category's launch rate and log(1 + chains) as its features. The fit is plain gradient
+ * The three-factor propensity fit: a logistic regression on the cleaned pool, with the
+ * category's launch rate on the logit scale, log(1 + chains), and whether the protocol
+ * runs on Ethereum as its features. The logit scale is the natural one for a logistic fit:
+ * the rate is a probability, so its log-odds linearizes the fit. The fit is plain gradient
  * descent with a fixed start (zero weights, intercept at the global log-odds), fixed
  * iterations and a fixed step, on standardized features, with a ridge of 0.1 — no randomness,
  * no early stop — so the same snapshot always fits the same coefficients. The coefficients are returned on
@@ -439,39 +451,45 @@ export function fitLaunchModel(snapshot: Snapshot, model: ModelConstants = MODEL
   if (!(global > 0 && global < 1)) return null;
   const features = pool.map((p) => {
     const rate = launch.byCategory.get(p.category ?? 'Other') ?? launch.global;
-    return [rate, Math.log1p(p.chains.length)];
+    return [logitClipped(rate), Math.log1p(p.chains.length), p.chains.includes('Ethereum') ? 1 : 0];
   });
   const y = pool.map((p) => (p.mcap_usd !== null ? 1 : 0));
-  const d = 2;
-  const mu = [0, 0];
-  const sd = [1, 1];
+  const d = 3;
+  const mu = new Array<number>(d).fill(0);
+  const sd = new Array<number>(d).fill(1);
   for (let j = 0; j < d; j++) {
     mu[j] = features.reduce((s, r) => s + r[j]!, 0) / features.length;
     sd[j] = Math.sqrt(features.reduce((s, r) => s + (r[j]! - mu[j]!) ** 2, 0) / features.length) || 1;
   }
-  const w = [0, 0];
+  const w = new Array<number>(d).fill(0);
   let b = Math.log(global / (1 - global));
   const lr = 0.1;
   const ridge = 0.1;
   const iters = 2000;
   for (let it = 0; it < iters; it++) {
-    const gw = [0, 0];
+    const gw = new Array<number>(d).fill(0);
     let gb = 0;
     for (let i = 0; i < features.length; i++) {
-      const z = b + ((features[i]![0]! - mu[0]!) / sd[0]!) * w[0]! + ((features[i]![1]! - mu[1]!) / sd[1]!) * w[1]!;
+      let z = b;
+      for (let j = 0; j < d; j++) z += ((features[i]![j]! - mu[j]!) / sd[j]!) * w[j]!;
       const e = sigmoid(z) - y[i]!;
-      gw[0]! += e * ((features[i]![0]! - mu[0]!) / sd[0]!);
-      gw[1]! += e * ((features[i]![1]! - mu[1]!) / sd[1]!);
+      for (let j = 0; j < d; j++) gw[j]! += e * ((features[i]![j]! - mu[j]!) / sd[j]!);
       gb += e;
     }
     for (let j = 0; j < d; j++) w[j]! -= lr * (gw[j]! / features.length + ridge * w[j]!);
     b -= lr * gb / features.length;
   }
-  // Back to the raw feature scale: propensity = sigmoid(b_raw + w1 x rate + w2 x log1p(chains)).
-  const wRaw = [w[0]! / sd[0]!, w[1]! / sd[1]!];
-  const bRaw = b - (w[0]! * mu[0]!) / sd[0]! - (w[1]! * mu[1]!) / sd[1]!;
-  if (![bRaw, wRaw[0]!, wRaw[1]!].every(Number.isFinite)) return null;
-  return { intercept: bRaw, coef_category: wRaw[0]!, coef_chains: wRaw[1]!, global: round4(global) };
+  // Back to the raw feature scale: propensity = sigmoid(b_raw + w1 x logit(rate) + w2 x log1p(chains) + w3 x on_ethereum).
+  const wRaw = w.map((wj, j) => wj / sd[j]!);
+  const bRaw = b - w.reduce((s, wj, j) => s + (wj * mu[j]!) / sd[j]!, 0);
+  if (![bRaw, ...wRaw].every(Number.isFinite)) return null;
+  return { intercept: bRaw, coef_category: wRaw[0]!, coef_chains: wRaw[1]!, coef_ethereum: wRaw[2]!, global: round4(global) };
+}
+
+/** A probability's log-odds, clipped away from 0 and 1 so a degenerate rate stays finite. */
+function logitClipped(p: number): number {
+  const q = Math.min(0.999, Math.max(0.001, p));
+  return Math.log(q / (1 - q));
 }
 
 /** One protocol's launch propensity under the fitted model, or the category rate alone when
@@ -483,7 +501,7 @@ export function launchPropensityFor(
 ): number {
   const rate = launch.byCategory.get(protocol.category ?? 'Other') ?? launch.global;
   if (fitted === null) return rate;
-  return sigmoid(fitted.intercept + fitted.coef_category * rate + fitted.coef_chains * Math.log1p(protocol.chains.length));
+  return sigmoid(fitted.intercept + fitted.coef_category * logitClipped(rate) + fitted.coef_chains * Math.log1p(protocol.chains.length) + fitted.coef_ethereum * (protocol.chains.includes('Ethereum') ? 1 : 0));
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -973,7 +991,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     category_multiples: multiples.table,
     launch_global: launch.global,
     launch_rates: launch.table,
-    launch_model: fitted === null ? null : { intercept: round4(fitted.intercept), coef_category: round4(fitted.coef_category), coef_chains: round4(fitted.coef_chains), global: fitted.global },
+    launch_model: fitted === null ? null : { intercept: round4(fitted.intercept), coef_category: round4(fitted.coef_category), coef_chains: round4(fitted.coef_chains), coef_ethereum: round4(fitted.coef_ethereum), global: fitted.global },
     ledger,
     integrity,
     rows: board.map(radarRow),
