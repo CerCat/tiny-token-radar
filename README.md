@@ -377,6 +377,58 @@ places (78 by 20 or more).
   v5 rule requires, and the page harness reports 0 mismatches over
   198 rows against both the fresh build and the shipped data.js.
 
+## What changed in v12 (model radar-8)
+
+- **The launch propensity gains a fifth feature: the count of
+  good venues.** Beside the mean launch rate of its chains, a
+  protocol now carries how many of its chains clear the global
+  launch share — the breadth of the venue effect, not just its
+  average. A token launches on one chain, so three good venues
+  give more shots than one good venue diluted by two bad ones.
+  Fitted on this snapshot: intercept 2.64, category 2.48,
+  chains 0.06, ethereum 0.09, chain rate 2.61, good venues
+  0.04. The count absorbs much of what the chain count was
+  carrying (chains 0.22 in v11 down to 0.06) — more chains
+  matter mostly through more good venues — while the chain rate
+  stays the largest coefficient after the category rate.
+- **Validated on three independent sets of thirty-two splits,
+  both directions each (192 evals), on the same salt sets for
+  every config.** The radar-7 fit scores 0.696 / 0.692 / 0.688
+  (tuning / fresh / third set); the radar-8 fit scores 0.700 /
+  0.695 / 0.692, winning 42 of 64, 42 of 64 and 46 of 64
+  splits against radar-7 on AUC (40 of 64, 43 of 64 and 47 of
+  64 on log-loss, 0.575 against 0.577 tuning, 0.579 against
+  0.581 fresh and 0.582 against 0.585 third). The gain is
+  small (+0.003 on AUC on every set) — the same size as
+  radar-5's over radar-4 — but the same sign on all three
+  sets and on both metrics, so it is a real step, not a
+  tuning-set fluke.
+- **It is not an age proxy, and the shape was checked.** The
+  count takes no age or listing date as an input, and its
+  correlation with protocol age (0.25) is no higher than the
+  mean rate's own (0.27). The capped (4 / 8), log-scale and
+  fraction forms of the count all score at or below the raw
+  count, so the raw count is the feature; the chain minimum,
+  first-chain rate, chain spread, category-chain cell rate,
+  time-windowed chain rates (180d / 365d), chain TVL scale and
+  chain popularity all score below radar-7, and the chain prior
+  curve stays flat from 16 through 128.
+- **The board barely moves, so this is a refinement, not a
+  reshuffle.** Against the v11 board, only 2 of the 198 rows
+  move by 10 or more places (none by 20 or more): vfat.io
+  #62 → #52 and Steer Protocol #91 → #74, both multi-chain
+  protocols with several good venues. The top 3 keep their
+  names: Steakhouse Financial #1 at $136.8M (was $155.0M),
+  Gauntlet #2 at $111.5M (was $110.6M), Polymarket
+  International #3 at $107.2M (was $108.4M). The propensity
+  range is 0.030–0.668 (was 0.029–0.675), and against a board
+  ordered by the conditional value alone the propensity now
+  moves 133 of the 198 rows by 10 or more places (83 by 20 or
+  more).
+- **The shipped data.js is regenerated with this change**, as the
+  v5 rule requires, and the page harness reports 0 mismatches over
+  198 rows against both the fresh build and the shipped data.js.
+
 ## The dashboard
 
 A static page, no framework and no network: `dashboard/index.html`,
