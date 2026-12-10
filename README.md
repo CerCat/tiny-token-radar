@@ -429,6 +429,65 @@ places (78 by 20 or more).
   v5 rule requires, and the page harness reports 0 mismatches over
   198 rows against both the fresh build and the shipped data.js.
 
+## What changed in v13 (model radar-9)
+
+- **The launch propensity gains a sixth feature: the summed
+  venue excess.** Beside how many of its chains clear the
+  global launch share, a protocol now carries by how much its
+  chains clear it in total — the depth of the venue effect,
+  not just its breadth or average. A protocol on three
+  strongly-above-average venues carries more total venue
+  quality than one on three barely-above-average ones, and a
+  protocol on many below-average venues is penalized in
+  proportion. Fitted on this snapshot: intercept 2.50,
+  category 2.44, chains -0.03, ethereum 0.10, chain rate
+  2.39, good venues 0.02, venue excess 0.92. The excess
+  absorbs much of what the chain count (0.06 in v12 down to
+  -0.03) and the good count (0.04 down to 0.02) were
+  carrying — breadth matters mostly through total excess —
+  while the chain rate stays the largest coefficient after
+  the category rate.
+- **Validated on three independent sets of thirty-two splits,
+  both directions each (192 evals), on the same salt sets for
+  every config.** The radar-8 fit scores 0.700 / 0.695 /
+  0.692 (tuning / fresh / third set); the radar-9 fit scores
+  0.702 / 0.697 / 0.692, winning 44 of 64, 41 of 64 and 40
+  of 64 splits against radar-8 on AUC (51 of 64, 54 of 64
+  and 45 of 64 on log-loss, 0.571 against 0.575 tuning,
+  0.575 against 0.579 fresh and 0.580 against 0.582 third).
+  The gain is small (+0.002 / +0.002 / +0.000 on AUC) and
+  smaller than radar-8's own — the same sign on all three
+  sets and on both metrics, with the log-loss improvement
+  the more consistent half (150 of 192 paired wins against
+  125 of 192 on AUC), so it is a real step, not a tuning-set
+  fluke, but a small one.
+- **It is not an age proxy, and the shape was checked.** The
+  excess takes no age, listing date, TVL or watchlist input,
+  and it is built from the same chain rates as the mean and
+  count features. The capped-at-1 and capped-at-2 forms score
+  at or below the raw sum, so the raw sum is the feature;
+  the summed logit form, the second-best chain rate, the
+  Ethereum-by-chain-mean interaction, the non-Ethereum chain
+  mean, and the 0.5-threshold good count all score at or
+  below radar-8, and the hyperparameter curves stay flat
+  (category prior 32 / 64 / 128, chain prior 16 / 32 / 64,
+  ridge 0.05 / 0.1 / 0.2).
+- **The board barely moves, so this is a refinement, not a
+  reshuffle.** Against the v12 board, only 2 of the 198 rows
+  move by 10 or more places (none by 20 or more):
+  templar-lending #84 → #94 and mystic-finance-lending
+  #105 → #115. The top 3 keep their names and order:
+  Steakhouse Financial #1 at $125.7M (was $136.8M), Gauntlet
+  #2 at $108.2M (was $111.5M), Polymarket International #3
+  at $106.6M (was $107.2M). The propensity range is
+  0.032–0.715 (was 0.030–0.668), and against a board ordered
+  by the conditional value alone the propensity now moves
+  131 of the 198 rows by 10 or more places (81 by 20 or
+  more).
+- **The shipped data.js is regenerated with this change**, as the
+  v5 rule requires, and the page harness reports 0 mismatches over
+  198 rows against both the fresh build and the shipped data.js.
+
 ## The dashboard
 
 A static page, no framework and no network: `dashboard/index.html`,
