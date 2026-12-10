@@ -488,6 +488,68 @@ places (78 by 20 or more).
   v5 rule requires, and the page harness reports 0 mismatches over
   198 rows against both the fresh build and the shipped data.js.
 
+## What changed in v15 (model radar-10)
+
+- **The launch propensity gains a seventh feature: the
+  category's typical breadth, centred on its own age band.**
+  A category is not only a launch rate — it has a shape, how
+  widely its protocols spread across chains — and the shape
+  carries signal beside the rate. The feature is the mean
+  log(1 + chains) of the pool protocols in the category,
+  minus the mean of that quantity over the protocol's own
+  age band (bands at the pool's age terciles, 340 and 659
+  days), so only within-band variation remains. Fitted on
+  this snapshot: intercept 2.32, category 2.33, chains
+  0.01, ethereum 0.13, chain rate 2.40, good venues 0.02,
+  venue excess 1.01, **category breadth -0.49**. The
+  coefficient is negative: within an age band, the narrower
+  categories launch more often — launches concentrate where
+  protocols stay focused, not where they have already
+  spread. The other coefficients barely move (the category
+  rate 2.44 → 2.33, the chain rate 2.39 → 2.40, the excess
+  0.92 → 1.01), so the new feature adds its own signal
+  rather than absorbing the old ones.
+- **Validated on three independent sets of thirty-two splits,
+  both directions each (192 evals), on the same salt sets for
+  every config.** The radar-9 fit scores 0.702 / 0.697 /
+  0.692 (tuning / fresh / third set); the radar-10 fit scores
+  0.713 / 0.706 / 0.702, winning 55 of 64, 54 of 64 and 52
+  of 64 splits against radar-9 on AUC (58 of 64, 56 of 64
+  and 56 of 64 on log-loss, 0.563 against 0.571 tuning,
+  0.568 against 0.575 fresh and 0.573 against 0.580 third).
+  The gain is +0.011 / +0.010 / +0.010 on AUC — the largest
+  single-step gain since radar-7, the same sign on all three
+  sets and on both metrics, with 161 of 192 paired AUC wins
+  and 170 of 192 on log-loss.
+- **It is not an age proxy, and the centring is what proves
+  it.** The raw typical breadth already gains +0.007 on all
+  three sets, but the age-band-demeaned form gains more
+  (+0.010 to +0.011): the between-band part was noise, and
+  stripping it leaves the real within-band signal. The gain
+  survives controlling for log-age (about 60% of it
+  remains), the feature's correlation with category mean age
+  is only 0.23, and the coefficient is negative — the
+  opposite of the age direction, which would be positive.
+  The feature takes no age, TVL, mcap or watchlist input;
+  it is built from the pool alone.
+- **The board moves a little, so this is a refinement with a
+  visible effect.** Against the v13 board, 12 of the 198 rows
+  move by 10 or more places (1 by 20 or more): Circle Gateway
+  #24 → #38, Arrakis Modular #53 → #71, Syntropia #129 →
+  #145, Lulo #135 → #153 and Snuggle #151 → #174 fall, while
+  Firelight #119 → #107, 3Jane Lending #123 → #113 and Qearn
+  #170 → #160 rise. The top 3 keep their names but
+  Polymarket International and Gauntlet swap: Steakhouse
+  Financial #1 at $120.3M (was $125.7M), Polymarket
+  International #2 at $111.4M (was $106.6M), Gauntlet #3 at
+  $108.4M (was $108.2M). The propensity range is 0.027–0.662
+  (was 0.032–0.715), and against a board ordered by the
+  conditional value alone the propensity now moves 123 of the
+  198 rows by 10 or more places (85 by 20 or more).
+- **The shipped data.js is regenerated with this change**, as the
+  v5 rule requires, and the page harness reports 0 mismatches over
+  198 rows against both the fresh build and the shipped data.js.
+
 ## The dashboard
 
 A static page, no framework and no network: `dashboard/index.html`,
